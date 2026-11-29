@@ -39,6 +39,16 @@ const COLORS := {
 	"laser": Color("ff3cff"),
 	"tesla": Color("8ff0ff"),
 	"fire": Color("fca044"),
+	"wood": Color("ac7c00"),  # arrow shafts and the archer's bow
+	"dog": Color("ac7c00"),  # the attack dog's coat...
+	"dog_dark": Color("503000"),  # ...and its floppy ears
+	"tongue": Color("f85898"),  # a panting pink tongue: friendly, not fierce
+	"cat": Color("000000"),  # the ninja cat, outlined in cat_edge so it shows against the night sky
+	"cat_edge": Color("7c7c7c"),
+	"ice": Color("a4e4fc"),  # snowball shading and the frost on a frozen shield
+	"rock": Color("7c7c7c"),  # falling rocks (lit with "missile", shaded darker)
+	"ball": Color("000000"),  # the cannon's iron ball and barrel...
+	"ball_edge": Color("7c7c7c"),  # ...outlined in grey so they show against the night sky
 }
 const FONT_HEADING := "res://assets/fonts/titan-one.woff2"  # big titles ("" or missing file = Godot's default font)
 const FONT_BODY := "res://assets/fonts/lilita-one.woff2"  # everything else
@@ -54,7 +64,7 @@ const PRELOAD: Array[String] = []  # big resources to load behind the progress b
 const TAP_TO_START_ON_WEB := true  # browsers only allow sound after a tap, so the web build waits for one
 
 # ---------------------------------------------------------------- texts
-const HOW_TO_PLAY := "Touch and drag: the shield turns to face your finger.\n\nKeyboard: arrow keys turn it, Up points it straight up (WASD works too).\n\nBlock missiles, rockets, lasers and Tesla bolts. A clean block sends them back and scores.\n\nThree hits and the soldier is down."
+const HOW_TO_PLAY := "Touch and drag: the shield turns to face your finger.\n\nKeyboard: arrow keys turn it, Up points it straight up (WASD works too).\n\nBlock missiles, rockets, lasers and Tesla bolts. A clean block sends them back and scores.\n\nLet supply crates through: they heal you.\n\nSnowballs don't hurt, but freeze your shield.\n\nThree hits and the soldier is down."
 const CREDITS := "SHIELDBO\n\nMade by Level Unknown\n\nBuilt with Godot Engine\n\nFonts: Titan One and Lilita One (SIL Open Font License)"
 const PRIVACY_URL := ""  # e.g. "https://yourgame.com/privacy" (shown in Settings when set; Google Play needs one)
 const GAME_OVER_TITLE := "GAME OVER"

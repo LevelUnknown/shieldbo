@@ -231,6 +231,8 @@ func _ready() -> void:
 	var intro_ok: bool = intro.get("kind", "") == "burst" and alone and absf(intro_ang + 90.0) <= 26.0
 	print("PASS intro-alone" if intro_ok else "FAIL intro-alone",
 		"  first %s from %.0f deg, alone %s" % [intro.get("kind", "none"), intro_ang, alone])
+	await animals(g)
+	await more(g)
 	# The rest of the run (pause, game over, continue) is the template flow: keep the sky quiet for it
 	g.auto_spawn = false
 	g.clear_threats()
@@ -265,7 +267,9 @@ func _ready() -> void:
 	await wait(1.6)
 	await shot("8_gameover")
 	print("state ", Game.state, " best ", Save.best(), " games ", Save.games_played)
+	g.frozen = 1.0  # as if a snowball had just hit: CONTINUE must start him with a free shield
 	main._on_continue()
+	var thawed: bool = g.frozen == 0.0
 	var quiet := 0.0
 	while g.threats.is_empty() and quiet < 4.0:
 		await get_tree().process_frame
@@ -274,6 +278,7 @@ func _ready() -> void:
 	g.clear_threats()
 	print("PASS continue-grace" if mid_intro and quiet >= 1.4 else "FAIL continue-grace",
 		"  died mid-intro %s, first spawn %.2f s after continue" % [mid_intro, quiet])
+	print("PASS continue-unfreezes" if thawed else "FAIL continue-unfreezes")
 	print("after continue state ", Game.state, " hp ", g.hp, " running ", g.running)
 	g.take_hit()
 	# 1.6 s, not 1.0: the card opens 0.6 s after finished, and its score count-up (screens/gameover.gd) runs on
@@ -283,6 +288,482 @@ func _ready() -> void:
 	await wait(0.6)
 	await shot("9_title_with_best")
 	get_tree().quit()
+
+
+## The animal wave (D-121, D-122): arrow volleys, attack dogs, ninja cats. Waves and crates off, only ours fly.
+func animals(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	var view: Rect2 = g.get_viewport().get_visible_rect()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	# Arrows: follow the volley's first arrow in with the shield, then HOLD that spot: all three must be blocked
+	# there (one held position blocks a whole volley), crossing the ring within 10 degrees of each other
+	g.aim_at(c + Vector2(0, -300))
+	var b0: int = g.blocked
+	var bow: Dictionary = g.spawn("arrows", deg_to_rad(-140.0))
+	var first: Dictionary = {}
+	var angs: Array[float] = []
+	var waited := 0.0
+	var shot_glint := false
+	while not g.threats.is_empty() and waited < 6.0:
+		if not shot_glint and bow["age"] >= 0.35:
+			await shot("6k_volley_glint")  # the warning: the bow at the wall, its arrowhead glinting
+			shot_glint = true
+		for t: Dictionary in g.threats:
+			if t["kind"] != "arrow":
+				continue
+			if first.is_empty():
+				first = t
+			if t.has("block_ang") and not t.has("counted"):
+				t["counted"] = true
+				angs.append(t["block_ang"])
+		if not first.is_empty() and first["state"] == "in":
+			g.aim_at(first["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var spread := 0.0
+	for a in angs:
+		spread = maxf(spread, rad_to_deg(absf(angle_difference(angs[0], a))))
+	var arrows_ok: bool = g.blocked - b0 == 3 and g.hp == 3 and spread <= 10.0
+	print("PASS arrows-block" if arrows_ok else "FAIL arrows-block", "  blocks %d, crossed at %s deg, spread %.1f deg"
+		% [g.blocked - b0, str(angs.map(func(a: float) -> int: return roundi(rad_to_deg(a)))), spread])
+	# Dog, touch: a finger on the dog as it runs in (down by the ground the shield follows the finger's left-right
+	# position), kept on it through the leap. It must be blocked, then hop back and run off the way it came.
+	g.clear_threats()
+	g.aim_at(c + Vector2(0, -300))
+	var b1: int = g.blocked
+	var dog: Dictionary = g.spawn("dog", deg_to_rad(-170.0))
+	touch(dog["pos"], true)
+	var shot_hop := false
+	waited = 0.0
+	while g.threats.has(dog) and waited < 6.0:
+		if dog["state"] == "in":
+			drag(dog["pos"])
+		elif not shot_hop and dog["act"] == "hop":
+			await wait(0.08)
+			await shot("6i_dog_bounce")
+			shot_hop = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	touch(dog["pos"], false)
+	var cross := rad_to_deg(dog.get("block_ang", NAN))
+	var dog_ok: bool = g.blocked - b1 == 1 and g.hp == 3 and not g.threats.has(dog) \
+		and dog["pos"].x < view.position.x and absf(cross + 155.0) <= 6.0
+	print("PASS dog-block" if dog_ok else "FAIL dog-block",
+		"  blocks %d, crossed the ring at %.0f deg (25 above the left horizon = -155), left at x %.0f, aim %.0f"
+		% [g.blocked - b1, cross, dog["pos"].x, rad_to_deg(g.aim)])
+	# Dog at the speed cap: from its first pixel on screen to meeting the shield ring must still be >= 0.9 s (the
+	# bark stop and the crouch don't speed up). Counted in game time (frame steps are capped like the game's).
+	var wave_was: int = g.wave
+	g.wave = 30
+	g.aim_at(c + Vector2(-300, -140))  # low on the left, so it's blocked where it crosses
+	var dogw: Dictionary = g.spawn("dog", deg_to_rad(-170.0))
+	var game_t := 0.0
+	var seen_t := -1.0
+	var shot_woof := false
+	waited = 0.0
+	while dogw["state"] == "in" and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+		game_t += minf(get_process_delta_time(), 1.0 / 30.0)
+		if seen_t < 0.0 and absf(dogw["pos"].x - c.x) <= view.size.x * 0.5 + T.DOG_HALF_W:
+			seen_t = game_t
+		if not shot_woof and dogw["act"] == "bark" and dogw["act_t"] >= 0.1:
+			await shot("6p_dog_woof")
+			shot_woof = true
+	var warn := game_t - seen_t
+	g.wave = wave_was
+	var warn_ok: bool = seen_t >= 0.0 and warn >= 0.9 and dogw.has("block_ang")
+	print("PASS dog-warning-cap" if warn_ok else "FAIL dog-warning-cap",
+		"  %.2f s from its first pixel to the ring at the speed cap (x%.1f), must be >= 0.90"
+		% [warn, T.SPEED_CAP])
+	while g.threats.has(dogw):
+		await wait(0.05)
+	# Dog, keyboard: shield straight up, then hold the arrow key toward the dog (keys stop at the spawn band)
+	g.aim_at(c + Vector2(0, -300))
+	var b2: int = g.blocked
+	var dog2: Dictionary = g.spawn("dog", deg_to_rad(-10.0))  # from the right
+	var ev := InputEventKey.new()
+	ev.physical_keycode = KEY_RIGHT
+	ev.keycode = KEY_RIGHT
+	ev.pressed = true
+	Input.parse_input_event(ev)
+	waited = 0.0
+	while dog2["state"] == "in" and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var up := ev.duplicate() as InputEventKey
+	up.pressed = false
+	Input.parse_input_event(up)
+	var kb_aim: float = rad_to_deg(g.aim)
+	waited = 0.0
+	while g.threats.has(dog2) and waited < 4.0:
+		await wait(0.05)
+		waited += 0.05
+	var kb_ok: bool = g.blocked - b2 == 1 and g.hp == 3 and dog2["pos"].x > view.end.x
+	print("PASS dog-block-keyboard" if kb_ok else "FAIL dog-block-keyboard",
+		"  blocks %d, crossed at %.0f deg, shield at %.0f (keys stop at -15)"
+		% [g.blocked - b2, rad_to_deg(dog2.get("block_ang", NAN)), kb_aim])
+	# Dog, shield away: it bites (hp -1), then still runs off the screen; it's never just deleted
+	g.aim_at(c + Vector2(300, 0))
+	g.invuln = 0.0
+	g.hp = 3
+	var dog3: Dictionary = g.spawn("dog", deg_to_rad(-170.0))
+	waited = 0.0
+	while g.threats.has(dog3) and waited < 6.0:
+		await wait(0.05)
+		waited += 0.05
+	var bite_ok: bool = g.hp == 2 and not g.threats.has(dog3) and dog3["pos"].x < view.position.x
+	print("PASS dog-hit" if bite_ok else "FAIL dog-hit", "  hp %d, dog left at x %.0f" % [g.hp, dog3["pos"].x])
+	await wait(1.1)  # the bite's blink runs out
+	# Ninja cat: follow whichever shuriken is nearest (or the cat, between throws): both fans of three stars must be
+	# blocked, and each fan must cross the ring within about 10 degrees
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	var b3: int = g.blocked
+	var cat: Dictionary = g.spawn("cat", deg_to_rad(-120.0))
+	var spot1: Vector2 = cat["emitter"]
+	var shot_cat := false
+	var star_angs: Array[float] = []
+	var fan_waited := true
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 8.0:
+		var near: Dictionary = {}
+		for t: Dictionary in g.threats:
+			if t["kind"] == "shuriken" and t.has("block_ang") and not t.has("counted"):
+				t["counted"] = true
+				star_angs.append(t["block_ang"])
+			if t["kind"] == "shuriken" and t["state"] == "in" and (near.is_empty()
+					or t["pos"].distance_to(c) < near["pos"].distance_to(c)):
+				near = t
+		if not near.is_empty():
+			g.aim_at(near["pos"])
+		elif g.threats.has(cat) and cat["act"] != "gone":
+			g.aim_at(cat["emitter"])
+		if not shot_cat and int(cat["throws"]) == 1 and cat["act"] == "crouch":
+			for st: Dictionary in cat["fan"]:  # it may only come back once its first fan is all dealt with
+				fan_waited = fan_waited and (st["state"] != "in" or st.get("gone", false))
+			await shot("6j_cat_second")
+			shot_cat = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var moved: float = spot1.distance_to(cat["emitter"])
+	var fans: Array[float] = [fan_spread(star_angs.slice(0, 3)), fan_spread(star_angs.slice(3, 6))]
+	var cat_ok: bool = g.blocked - b3 == 6 and g.hp == 3 and moved > 100.0 and fans.max() <= 12.0 \
+		and shot_cat and fan_waited
+	print("PASS cat-block" if cat_ok else "FAIL cat-block",
+		"  blocks %d, fans crossed within %.1f and %.1f deg, second spot %.0f px from the first, came back after its"
+		% [g.blocked - b3, fans[0], fans[1], moved], " first fan was dealt with: %s" % fan_waited)
+	# The archer and the cat (both of its spots) never sit up under the notch or the HUD
+	g.clear_threats()
+	var hud_line: float = view.position.y + g._safe_top + 120.0
+	var arch: Dictionary = g.spawn("arrows", -PI / 2.0)
+	var cat2: Dictionary = g.spawn("cat", -PI / 2.0)
+	var low_ok: bool = arch["emitter"].y >= hud_line and cat2["emitter"].y >= hud_line \
+		and cat2["emitter2"].y >= hud_line
+	print("PASS emitter-below-hud (archer, cat)" if low_ok else "FAIL emitter-below-hud (archer, cat)",
+		"  archer y %.0f, cat y %.0f then %.0f, must be >= %.0f"
+		% [arch["emitter"].y, cat2["emitter"].y, cat2["emitter2"].y, hud_line])
+	g.clear_threats()
+	# D-116 for dogs: right after "ATTACK DOGS!" the first one comes alone (from either side); the mix waits for it
+	g.wave = 8
+	g.auto_spawn = true
+	g._next_wave()  # -> wave 9
+	var intro: Dictionary = {}
+	var alone := true
+	waited = 0.0
+	while waited < 8.0:
+		var live: Array = g.threats.filter(func(t: Dictionary) -> bool: return t["state"] == "in")
+		if intro.is_empty() and not live.is_empty():
+			intro = live[0]
+		var still := false
+		for t: Dictionary in live:
+			if t["kind"] == "dog":
+				still = true
+				g.aim_at(c + Vector2(signf(t["pos"].x - c.x) * 300.0, -140.0))  # low on its side: block it
+			else:
+				alone = false
+		if not intro.is_empty() and not still:
+			break
+		await wait(0.05)
+		waited += 0.05
+	var dog_intro: bool = intro.get("kind", "") == "dog" and alone
+	print("PASS intro-alone-dog" if dog_intro else "FAIL intro-alone-dog",
+		"  first %s, alone %s, wave %d" % [intro.get("kind", "none"), alone, g.wave])
+	g.auto_spawn = false
+	g.clear_threats()
+	# Gallery: an arrow volley in the air, a dog running in and a ninja cat crouching, all at once
+	g.hp = 3
+	g.invuln = 0.0
+	g.aim_at(c + Vector2(-200, -260))
+	g.spawn("arrows", deg_to_rad(-55.0))
+	await wait(0.25)
+	g.spawn("cat", deg_to_rad(-115.0))  # crouching by the shot, its smoke nearly gone
+	await wait(0.15)
+	g.spawn("dog", deg_to_rad(-170.0))
+	await wait(0.4)
+	await shot("6h_animals")
+	var kinds := {}
+	for t: Dictionary in g.threats:
+		kinds[t["kind"]] = kinds.get(t["kind"], 0) + 1
+	print("animals on screen: ", kinds)
+	g.clear_threats()
+	g.hp = 3
+
+
+## The heavy wave: cannon, snowballs, rockfall, fire arrows. Waves and crates off, only ours fly.
+func more(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	var view: Rect2 = g.get_viewport().get_visible_rect()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	# Cannon: follow the ball in. A block is worth 3 and gives a small shake. (Streak 0: no bonus in the sum.)
+	g.streak = 0
+	var s0: int = g.score
+	var b0: int = g.blocked
+	var gun: Dictionary = g.spawn("cannon", deg_to_rad(-150.0))  # on the left wall: its fuse must face into the screen
+	var ball: Dictionary = {}
+	var shook := 0.0
+	var shot_boom := false
+	var shot_fuse := false
+	var waited := 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		if not shot_fuse and gun["state"] == "in" and gun["age"] >= 0.22:
+			await shot("6q_cannon_fuse")
+			shot_fuse = true
+		for t: Dictionary in g.threats:
+			if t["kind"] == "ball":
+				ball = t
+		if not ball.is_empty() and ball["state"] == "in":
+			g.aim_at(ball["pos"])
+			if not shot_boom and ball["age"] >= 0.12:
+				await shot("6m_cannon_boom")
+				shot_boom = true
+		shook = maxf(shook, g._shake)
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var can_ok: bool = g.score - s0 == 3 and g.blocked - b0 == 1 and g.hp == 3 and shook > 0.0 \
+		and shook < T.SHAKE_TIME
+	print("PASS cannon-block" if can_ok else "FAIL cannon-block",
+		"  score +%d, blocks %d, shake %.2f of a hit's %.2f" % [g.score - s0, g.blocked - b0, shook, T.SHAKE_TIME])
+	# Snowball at 1 HP, shield turned away: it hits, but costs no HP, never ends the run, breaks the streak and
+	# freezes the shield for 1.5 s. Frozen, the shield turns at most FROZEN_TURN rad/s, by finger or by key; a big
+	# finger swing that takes ~0.1 s normally barely starts. Then it thaws and swings freely again.
+	g.clear_threats()
+	var swing_free: Array = await touch_swing(g)
+	g.aim_at(c + Vector2(300, 0))
+	g.hp = 1
+	g.streak = 4
+	g.spawn("snow", deg_to_rad(-120.0))
+	waited = 0.0
+	while g.frozen <= 0.0 and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var froze_at := Time.get_ticks_msec()
+	var froze_start: float = g.frozen
+	g.clear_threats()  # the pair's second snowball would restart the clock: keep the timing clean
+	var hit_ok: bool = g.hp == 1 and g.running and g.streak == 0 and froze_start > T.SNOW_FREEZE - 0.1
+	await wait(0.1)
+	await shot("6n_frozen")
+	var swing_frozen: Array = await touch_swing(g)
+	g.aim_at(c + Vector2(300, -80))  # keys: from about flat right, hold Left
+	var a0: float = g.aim
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_LEFT
+	key.keycode = KEY_LEFT
+	key.pressed = true
+	Input.parse_input_event(key)
+	var kb_secs: float = await game_wait(0.25)
+	var kb_turn: float = absf(g.aim - a0)
+	var lift := key.duplicate() as InputEventKey
+	lift.pressed = false
+	Input.parse_input_event(lift)
+	await wait(0.05)
+	var still: bool = g.frozen > 0.0
+	waited = 0.0
+	while g.frozen > 0.0 and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var froze_for := (Time.get_ticks_msec() - froze_at) / 1000.0
+	var swing_after: Array = await touch_swing(g)
+	# One frame of slack: the test and the game may count the frame the input landed in differently
+	var capped: bool = swing_frozen[0] <= T.FROZEN_TURN * (swing_frozen[1] + 1.0 / 30.0) + 0.02 \
+		and kb_turn <= T.FROZEN_TURN * (kb_secs + 1.0 / 30.0) + 0.02
+	var freeze_ok: bool = hit_ok and still and capped and swing_free[0] > 2.0 * swing_frozen[0] \
+		and swing_after[0] > 2.0 * swing_frozen[0] and froze_for >= 1.4 and froze_for <= 2.3
+	print("PASS snowball-freeze" if freeze_ok else "FAIL snowball-freeze",
+		"  hp %d running %s streak %d, frozen %.2f s (clock %.2f s); finger swing in ~0.1 s: %.2f free, %.2f frozen"
+		% [g.hp, g.running, g.streak, froze_start, froze_for, swing_free[0], swing_frozen[0]],
+		" (cap %.2f), %.2f thawed; keys frozen %.2f rad in %.2f s (cap %.2f)"
+		% [T.FROZEN_TURN * swing_frozen[1], swing_after[0], kb_turn, kb_secs, T.FROZEN_TURN * kb_secs])
+	g.hp = 3
+	# While he's blinking after a hit, snow can't freeze him either
+	g.clear_threats()
+	g.aim_at(c + Vector2(300, 0))
+	g.spawn("snow", deg_to_rad(-120.0))
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 5.0:
+		g.invuln = 0.5  # keep him blinking until both snowballs have arrived
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var blink_ok: bool = g.frozen == 0.0 and g.hp == 3 and g.threats.is_empty()
+	g.invuln = 0.0
+	g.soldier.body.visible = true
+	print("PASS snowball-blink-no-freeze" if blink_ok else "FAIL snowball-blink-no-freeze",
+		"  frozen %.2f, hp %d" % [g.frozen, g.hp])
+	# Snowballs, blocked: both of the pair splat on the shield, 1 point each, no freeze
+	g.clear_threats()
+	var b1: int = g.blocked
+	g.spawn("snow", deg_to_rad(-70.0))
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		var near := nearest(g, "snowball")
+		if not near.is_empty():
+			g.aim_at(near["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var snow_ok: bool = g.blocked - b1 == 2 and g.frozen == 0.0 and g.hp == 3
+	print("PASS snowball-block" if snow_ok else "FAIL snowball-block",
+		"  blocks %d, frozen %.2f" % [g.blocked - b1, g.frozen])
+	# Rockfall: follow the nearest rock; all three blocked, and a big one cracks into two chips
+	g.clear_threats()
+	var b2: int = g.blocked
+	g.spawn("rockfall")
+	var chips := 0
+	var shot_crack := false
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		var near := nearest(g, "rock")
+		if not near.is_empty():
+			g.aim_at(near["pos"])
+		var n := 0
+		for t: Dictionary in g.threats:
+			n += 1 if t["kind"] == "chip" else 0
+		chips = maxi(chips, n)
+		if n > 0 and not shot_crack:
+			await wait(0.1)
+			await shot("6o_rock_crack")
+			shot_crack = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var rocks_ok: bool = g.blocked - b2 == 3 and chips >= 2 and g.hp == 3
+	print("PASS rocks-block" if rocks_ok else "FAIL rocks-block", "  blocks %d, chips %d" % [g.blocked - b2, chips])
+	# Fire arrows: follow the volley's first arrow in, then hold; three blocks at 2 points each
+	g.clear_threats()
+	g.streak = 0
+	var s3: int = g.score
+	var b3: int = g.blocked
+	g.aim_at(c + Vector2(0, -300))
+	g.spawn("fire_arrows", deg_to_rad(-40.0))
+	var first: Dictionary = {}
+	var all_fire := true
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		for t: Dictionary in g.threats:
+			if t["kind"] == "arrow":
+				all_fire = all_fire and t["fire"]
+				if first.is_empty():
+					first = t
+		if not first.is_empty() and first["state"] == "in":
+			g.aim_at(first["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var fire_ok: bool = g.blocked - b3 == 3 and g.score - s3 == 6 and g.hp == 3 and all_fire
+	print("PASS fire-arrows-block" if fire_ok else "FAIL fire-arrows-block",
+		"  blocks %d, score +%d, all burning %s" % [g.blocked - b3, g.score - s3, all_fire])
+	# The cannon never sits up under the notch or the HUD
+	g.clear_threats()
+	var hud_line: float = view.position.y + g._safe_top + 120.0
+	var top_can: Dictionary = g.spawn("cannon", -PI / 2.0)
+	print("PASS emitter-below-hud (cannon)" if top_can["emitter"].y >= hud_line else "FAIL emitter-below-hud (cannon)",
+		"  cannon y %.0f, must be >= %.0f" % [top_can["emitter"].y, hud_line])
+	g.clear_threats()
+	# Gallery: a cannon ball, a rockfall, a fire volley and a pair of snowballs in the air at once
+	g.hp = 3
+	g.invuln = 0.0
+	g.aim_at(c + Vector2(260, -120))
+	g.spawn("snow", deg_to_rad(-140.0))  # from the left wall, so both of the pair are in sight for the shot
+	await wait(0.05)
+	g.spawn("cannon", deg_to_rad(-160.0))
+	await wait(0.1)
+	g.spawn("rockfall")
+	await wait(0.1)
+	g.spawn("fire_arrows", deg_to_rad(-40.0))
+	await wait(0.8)
+	await shot("6l_more")
+	var kinds := {}
+	for t: Dictionary in g.threats:
+		kinds[t["kind"]] = kinds.get(t["kind"], 0) + 1
+	print("heavy wave on screen: ", kinds)
+	g.clear_threats()
+	g.hp = 3
+	g.frozen = 0.0
+
+
+## Swing the shield by finger from flat left to flat right (a touch down by the ground at the right edge) and see how
+## far it turned in about 0.1 s of game time. Returns [radians turned, game seconds it had].
+func touch_swing(g: Node) -> Array:
+	var c: Vector2 = g.shield_center()
+	var view: Rect2 = g.get_viewport().get_visible_rect()
+	g.aim_at(c + Vector2(-300, 0))
+	var a0: float = g.aim
+	var at := Vector2(view.end.x - 10.0, c.y + 60.0)
+	touch(at, true)
+	var secs: float = await game_wait(0.1)
+	var turned: float = absf(g.aim - a0)
+	touch(at, false)
+	return [turned, secs]
+
+
+## Wait about secs of game time and return how much passed. Timers and the wall clock can't be compared with a turn
+## rate: a slow frame (a screenshot) is stepped at most 1/30 s by the game, so count the steps the same way.
+func game_wait(secs: float) -> float:
+	var t := 0.0
+	while t < secs:
+		await get_tree().process_frame
+		t += minf(get_process_delta_time(), 1.0 / 30.0)
+	return t
+
+
+## The threat of this kind, still incoming, nearest the shield (or {} if none)
+func nearest(g: Node, kind: String) -> Dictionary:
+	var best: Dictionary = {}
+	var c: Vector2 = g.shield_center()
+	for t: Dictionary in g.threats:
+		if t["kind"] == kind and t["state"] == "in" \
+				and (best.is_empty() or t["pos"].distance_to(c) < best["pos"].distance_to(c)):
+			best = t
+	return best
+
+
+## How far apart (degrees) a fan's blocks were on the shield ring
+func fan_spread(angs: Array[float]) -> float:
+	var out := 0.0
+	for a in angs:
+		for b in angs:
+			out = maxf(out, rad_to_deg(absf(angle_difference(a, b))))
+	return out if angs.size() == 3 else 999.0
+
+
+## A finger touching down (or lifting) at pos, in game coordinates, through the real input path
+func touch(pos: Vector2, pressed: bool) -> void:
+	var ev := InputEventScreenTouch.new()
+	ev.index = 0
+	ev.pressed = pressed
+	ev.position = pos
+	get_viewport().push_input(ev, true)
+
+
+func drag(pos: Vector2) -> void:
+	var ev := InputEventScreenDrag.new()
+	ev.index = 0
+	ev.position = pos
+	get_viewport().push_input(ev, true)
 
 
 ## Keep the shield pointed straight at threat t every frame until it's deflected, gone, or secs run out.

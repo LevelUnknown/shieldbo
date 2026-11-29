@@ -2,8 +2,11 @@ extends Node2D
 ## ============================================================================================================
 ## SHIELDBO: one soldier on a jungle ridge, one energy shield. Drag to turn the shield and block what flies in:
 ## missiles, accelerating rockets, telegraphed lasers, weaving Tesla bolts, then (D-114) bouncing grenades,
-## machine-gun bursts and homing missiles that sneak round the shield. A clean block sends the threat back and
-## scores; three hits and the soldier is down. Supply crates (D-115) parachute in to heal him: don't block those.
+## machine-gun bursts and homing missiles that sneak round the shield, then (D-121) arrow volleys, attack dogs and
+## ninja cats, and the heavy wave: cannon balls, snowballs (they freeze the shield, never hurt), rockfalls and fire
+## arrows. A clean block sends the threat back and scores; three hits and the soldier is down. Supply crates
+## (D-115) parachute in to heal him: don't block those. Animals are never hurt (D-122): they bounce off, run away
+## or vanish in smoke.
 ##
 ## The contract with main.gd (keep these and the rest just works):
 ##   signal score_changed(score)   -> the HUD shows it
@@ -34,7 +37,36 @@ const CRATE_DOME := [Rect2(-14, -16, 28, 6), Rect2(-26, -10, 52, 8), Rect2(-32, 
 const CRATE_HEM := [-32.0, -10.0, 12.0]  # x of each scallop under the canopy
 const CRATE_CORDS := [Vector2(-30, -12), Vector2(0, 0), Vector2(30, 12)]  # canopy x -> box x for each cord
 const CRATE_FRAME := [Rect2(-22, 26, 44, 4), Rect2(-22, 66, 44, 4), Rect2(-22, 26, 4, 44), Rect2(18, 26, 4, 44)]
-const NEVER_CLEARED := ["laser", "burst", "crate"]  # take_hit never sweeps these away (see take_hit)
+const NEVER_CLEARED := ["laser", "burst", "crate", "arrows", "cannon", "rockfall"]  # take_hit never sweeps these
+const CUSTOM := ["arrows", "arrow", "dog", "cat", "cannon", "ball", "snowball", "rockfall", "rock", "chip"]  # these
+	# move and collide in their own functions (see _update_threats)
+const ANIMALS := ["dog", "cat"]  # never popped or swept away: they run off or vanish in a puff (D-122)
+# The animal wave's shapes (D-121), facing right, in 8-px blocks. The dog's middle is (0, 0), its feet at y = 24.
+const DOG_COAT := [Rect2(-24, -8, 40, 16), Rect2(8, -24, 24, 24), Rect2(32, -16, 8, 16)]  # body, head, snout
+const DOG_EAR := Rect2(8, -28, 10, 22)  # floppy, hanging down the back of the head
+const DOG_TAIL := [Rect2(-32, -16, 8, 8), Rect2(-40, -24, 8, 8), Rect2(-32, -24, 8, 8)]  # base, then tip (wag)
+const DOG_LEGS := [  # [back, front] for each pose: running (two frames), then flying through the air
+	[Rect2(-24, 8, 8, 16), Rect2(8, 8, 8, 16)],
+	[Rect2(-16, 8, 8, 16), Rect2(0, 8, 8, 16)],
+	[Rect2(-36, 2, 16, 8), Rect2(16, 2, 16, 8)],
+]
+# The ninja cat, sitting: its middle is (0, 0), its feet at y = 24. Big head and eyes: cute, not fierce.
+const CAT_SHAPE := [Rect2(-16, -32, 32, 24), Rect2(-16, -40, 8, 8), Rect2(8, -40, 8, 8), Rect2(-16, -44, 4, 4),
+	Rect2(12, -44, 4, 4), Rect2(-14, -8, 26, 28), Rect2(-16, 20, 10, 4), Rect2(2, 20, 10, 4), Rect2(-24, 8, 10, 8),
+	Rect2(-30, -6, 8, 16)]  # head, ears (pointy tips), body, feet, then the tail curling up behind
+const CAT_BAND_TAILS := [Rect2(-26, -28, 12, 4), Rect2(-34, -24, 10, 4)]  # the headband's knot, flying back
+const BOW := [Rect2(0, -30, 6, 10), Rect2(4, -22, 6, 12), Rect2(6, -10, 6, 20), Rect2(4, 10, 6, 12),
+	Rect2(0, 20, 6, 10)]  # the archer's bow peeking in from the wall, bowed toward the soldier
+const STAR := [Rect2(-12, -5, 24, 10), Rect2(-5, -12, 10, 24), Rect2(-19, -2, 38, 4), Rect2(-2, -19, 4, 38)]  # a
+	# 4-point shuriken: two crossed bars, thick in the middle and thin at the points
+# The heavy wave's shapes. Rock: a lumpy grey block, its middle at (0, 0), drawn smaller for small rocks and chips.
+const ROCK_SHAPE := [Rect2(-14, -10, 28, 22), Rect2(-9, -16, 18, 8), Rect2(-18, -5, 6, 14), Rect2(12, -6, 6, 12),
+	Rect2(-8, 12, 16, 4)]
+const ROUND := [Rect2(-0.45, -1.0, 0.9, 2.0), Rect2(-0.8, -0.8, 1.6, 1.6), Rect2(-1.0, -0.45, 2.0, 0.9)]  # a chunky
+	# disc of radius 1 (scaled)
+const BARREL := [Rect2(-40, -10, 52, 20), Rect2(10, -14, 10, 28)]  # the cannon barrel and its muzzle ring
+const PUFF_DIRS := [Vector2(1, 0), Vector2(0.7, -0.7), Vector2(0, -1), Vector2(-0.7, -0.7), Vector2(-1, 0),
+	Vector2(-0.7, 0.7), Vector2(0, 1), Vector2(0.7, 0.7)]
 
 # ---------------------------------------------------------------- state (public: the smoke test reads these)
 var score := 0
@@ -70,8 +102,12 @@ var _intro_alone := false  # ...and it's in the air now: the normal mix waits un
 var _crate_in := 30.0  # seconds until the next supply crate (counts down only while he's hurt)
 var _sparks: Array[Dictionary] = []  # little bursts: {pos, age, col, ang}
 var _pops: Array[Dictionary] = []  # floating "+1" text from crates: {pos, age, text, col, cross}
-var _born: Array[Dictionary] = []  # bullets fired this frame, added after the threat loop (reused, never reallocated)
+var _born: Array[Dictionary] = []  # bullets, arrows and shurikens fired this frame, added after the threat loop
+                                   # (reused, never reallocated)
 var _rings: Array[Dictionary] = []  # the red flash ring on a hit: {age}
+var _puffs: Array[Dictionary] = []  # smoke puffs where a ninja cat pops in or out: {pos, age}
+var _font: Font  # for the dog's "WOOF!", looked up once
+var frozen := 0.0  # seconds the shield stays frozen after a snowball (public: the smoke test reads it)
 var _shake := 0.0
 var _hint_t := 0.0
 var _clock := 0.0  # for flicker and pulses
@@ -80,6 +116,8 @@ var _dragged := false  # the player has really touched / dragged (hover alone do
 var _touch := -1  # the finger we follow; a second finger is ignored until this one lifts
 var _onboard_side := 1.0  # onboarding missiles alternate left / right
 var rng := RandomNumberGenerator.new()
+
+enum Fly { NONE, BLOCKED, REACHED, GROUND, GONE }  # what happened to a falling thing this frame (_fly)
 
 
 func _ready() -> void:
@@ -90,6 +128,9 @@ func _ready() -> void:
 	world.add_child(shield)
 	world.add_child(fx)
 	add_child(overlay)
+	_font = UI.font(true)
+	if _font == null:
+		_font = ThemeDB.fallback_font
 	fx.draw.connect(_draw_fx)
 	overlay.draw.connect(_draw_overlay)
 	get_viewport().size_changed.connect(_layout)
@@ -120,6 +161,7 @@ func continue_game() -> void:
 	soldier.reset()
 	shield.modulate = Color.WHITE
 	invuln = T.CONTINUE_GRACE
+	frozen = 0.0
 	# The grace must hold every spawn path, not just the normal mix: an intro or a crate would otherwise drop in at
 	# once. From wave 2 the wave break does that (onboarding has no break, so it waits on _spawn_in instead). A kind
 	# that hadn't made its solo entrance yet (_intro) still gets it, after the grace.
@@ -209,6 +251,11 @@ func _keyboard_aim(dt: float) -> void:
 func _notification(what: int) -> void:
 	# In a browser, switching tab or clicking outside the game loses the key-up, so a held arrow would stay "down"
 	# and pin the shield to one side. Release the aiming keys whenever the window loses focus.
+	# The finger's lift can be lost the same way (or eaten by the pause screen): forget it, or the first tap after an
+	# auto-pause would be ignored as a "second finger".
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT \
+			or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_touch = -1
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		for k: Key in AIM_KEYS:
 			if Input.is_physical_key_pressed(k):
@@ -235,10 +282,15 @@ func _process(delta: float) -> void:
 		_keyboard_aim(dt)
 	# Plain lerp, not lerp_angle: the allowed range is wider than PI, and lerp_angle would take the "short way"
 	# round through the ground when swinging from far left to far right.
-	aim = lerpf(aim, aim_target, 1.0 - exp(-T.AIM_SHARPNESS * dt))
+	var next := lerpf(aim, aim_target, 1.0 - exp(-T.AIM_SHARPNESS * dt))
+	if frozen > 0.0:
+		# A frozen shield (snowball) turns at most FROZEN_TURN rad/s, whether a finger or a key is turning it
+		next = aim + clampf(next - aim, -T.FROZEN_TURN * dt, T.FROZEN_TURN * dt)
+	aim = next
 	shield.rotation = aim
 	_age_effects(dt)
 	if running:
+		frozen = maxf(0.0, frozen - dt)
 		_update_waves(dt)
 		_update_threats(dt)
 		if invuln > 0.0:
@@ -261,6 +313,12 @@ func _age_effects(dt: float) -> void:
 		for p in _pops:
 			p["age"] += dt
 		_pops = _pops.filter(func(p: Dictionary) -> bool: return p["age"] < 0.8)
+	var i := _puffs.size() - 1
+	while i >= 0:  # aged in place, newest last: no new array every frame
+		_puffs[i]["age"] += dt
+		if _puffs[i]["age"] >= T.PUFF_TIME:
+			_puffs.remove_at(i)
+		i -= 1
 	_hint_t += dt
 	if _dragged and blocked > 0 and hint_alpha > 0.0:
 		hint_alpha = maxf(0.0, hint_alpha - dt / 0.3)
@@ -371,20 +429,25 @@ func _speed_mult() -> float:
 func spawn(kind: String = "", angle: float = NAN, dist: float = -1.0) -> Dictionary:
 	if kind == "":
 		kind = _pick_kind()
+	var fire := kind == "fire_arrows"  # a fire volley is the archer's volley, burning (it unlocks on its own wave)
+	if fire:
+		kind = "arrows"
 	if is_nan(angle):
 		angle = rng.randf_range(-PI + T.SPAWN_EDGE_ANGLE, -T.SPAWN_EDGE_ANGLE)
 	var dir := Vector2.from_angle(angle)
 	var auto := dist < 0.0
 	if auto:
-		# Lasers and gunners sit just inside the screen so they can be seen (the bigger gunner a little further in);
-		# everything else starts just outside
-		var inset := -30.0 if kind == "laser" else (-44.0 if kind == "burst" else 40.0)
-		var box := _rect.grow(inset)
-		if kind == "laser" or kind == "burst":
-			# ...but never up under the notch, the score or the pause button, where they'd be hidden
-			var top := _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR
-			box = Rect2(box.position.x, top, box.size.x, box.end.y - top)
-		dist = _ray_to_edge(dir, box)
+		# Lasers, gunners and ninja cats sit just inside the screen so they can be seen (the bigger ones a little
+		# further in); everything else starts just outside
+		match kind:
+			"laser":
+				dist = _edge_dist(dir, 30.0)
+			"burst":
+				dist = _edge_dist(dir, 44.0)
+			"cat":
+				dist = _edge_dist(dir, T.CAT_INSET, T.CAT_TOP_PAD)
+			_:
+				dist = _ray_to_edge(dir, _rect.grow(40.0))
 	var pos := _center + dir * dist
 	var m := _speed_mult()
 	# A longer trip flies a bit faster, so reaction time is about the same on any screen shape (lasers don't fly)
@@ -429,8 +492,161 @@ func spawn(kind: String = "", angle: float = NAN, dist: float = -1.0) -> Diction
 			# and always heals, so the player learns it's a friend before one can burst on them (D-115)
 			t["teach"] = not Save.get_val("game", "crate_seen", false)
 			t["shimmer"] = -1.0  # age when it passed through the shield (teaching crate only)
+		"arrows":
+			t["fire"] = fire
+			_place_archer(t, auto, m)
+		"cannon":
+			_place_cannon(t, auto, m)
+		"snow":
+			# Snowballs come in pairs: this one, and a second thrown a moment later from a little further round
+			t["kind"] = "snowball"
+			_lob_snow(t, m)
+			var lo := -PI + T.SPAWN_EDGE_ANGLE
+			var hi := -T.SPAWN_EDGE_ANGLE
+			var a2 := angle + (T.SNOW_PAIR_GAP if rng.randf() < 0.5 else -T.SNOW_PAIR_GAP)
+			if a2 < lo or a2 > hi:
+				a2 = 2.0 * angle - a2  # no room that side: the other side
+			var dir2 := Vector2.from_angle(a2)
+			var t2 := {"kind": "snowball", "pos": _center + dir2 * _ray_to_edge(dir2, _rect.grow(40.0)), "age": 0.0,
+				"state": "in", "phase": 0.0, "wait": T.SNOW_PAIR_DELAY}
+			_lob_snow(t2, m)
+			threats.append(t2)
+		"rockfall":
+			# Invisible: it only drops ROCK_COUNT rocks from the top, ROCK_GAP apart (_update_rockfall)
+			t["pos"] = Vector2(_center.x, _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR)
+			t["vel"] = Vector2.ZERO
+			t["dropped"] = 0
+			t["m"] = m
+		"dog":
+			_place_dog(t, m)
+		"cat":
+			t["emitter"] = pos
+			t["vel"] = Vector2.ZERO
+			t["emitter2"] = _cat_second_spot(angle)
+			t["act"] = "crouch"  # crouch -> throw -> gone -> (second spot) crouch -> throw -> away
+			t["act_t"] = 0.0
+			t["throws"] = 0
+			t["m"] = m
+			_puff(pos)
 	threats.append(t)
 	return t
+
+
+## Distance from the shield centre along dir to a point `inset` px inside the screen edge, but never up under the
+## notch, the score or the pause button (EMITTER_TOP_CLEAR, plus top_pad for something tall), where it'd be hidden.
+func _edge_dist(dir: Vector2, inset: float, top_pad: float = 0.0) -> float:
+	var box := _rect.grow(-inset)
+	var top := _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR + top_pad
+	return _ray_to_edge(dir, Rect2(box.position.x, top, box.size.x, box.end.y - top))
+
+
+## The archer (D-121) stands off-screen high on the side wall the spawn angle points at; only its bow peeks in.
+## Like the grenade, the angle picks the wall and the height (where it meets the wall), kept high and below the HUD.
+## Given an exact spot (the smoke test), it shoots from there.
+func _place_archer(t: Dictionary, auto: bool, m: float) -> void:
+	var pos: Vector2 = t["pos"]
+	var side := signf(pos.x - _center.x)
+	if side == 0.0:
+		side = 1.0 if rng.randf() < 0.5 else -1.0
+	if auto:
+		var x := _rect.end.x - 14.0 if side > 0.0 else _rect.position.x + 14.0
+		var dir := (pos - _center).normalized()
+		var top := _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR
+		var up := INF
+		if absf(dir.x) > 0.001:
+			up = absf(dir.y / dir.x) * absf(x - _center.x)  # where the spawn angle meets the wall
+		pos = Vector2(x, maxf(top, _center.y - maxf(up, T.ARROW_UP_MIN)))
+		t["pos"] = pos
+	t["emitter"] = pos
+	t["side"] = side
+	t["vel"] = Vector2.ZERO
+	t["tele"] = T.ARROW_TELEGRAPH
+	t["shots"] = 0
+	t["shot_age"] = 9.0  # time since the last arrow: drives the string's twang and, once spent, the fade-out
+	t["m"] = m
+	t["aim"] = (_arrow(t, 0)["vel"] as Vector2).angle()  # the bow is drawn pointing along the first arrow's launch
+
+
+## The cannon peeks out of the side wall the spawn angle points at, like the archer, kept low enough that even the
+## top of its ball's high arc stays well below the HUD. Given an exact spot (the smoke test), it fires from there.
+func _place_cannon(t: Dictionary, auto: bool, m: float) -> void:
+	var pos: Vector2 = t["pos"]
+	var side := signf(pos.x - _center.x)
+	if side == 0.0:
+		side = 1.0 if rng.randf() < 0.5 else -1.0
+	if auto:
+		var x := _rect.end.x - 16.0 if side > 0.0 else _rect.position.x + 16.0
+		var dir := (pos - _center).normalized()
+		var up := T.CANNON_UP_MAX
+		if absf(dir.x) > 0.001:
+			up = absf(dir.y / dir.x) * absf(x - _center.x)  # where the spawn angle meets the wall
+		var top := _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR
+		pos = Vector2(x, maxf(top, _center.y - clampf(up, T.CANNON_UP_MIN, T.CANNON_UP_MAX)))
+		t["pos"] = pos
+	t["emitter"] = pos
+	t["side"] = side
+	t["vel"] = Vector2.ZERO
+	t["tele"] = T.CANNON_TELEGRAPH
+	t["shot_age"] = 9.0  # time since the BOOM: drives the kick back and the fade-out
+	t["m"] = m
+	t["g"] = T.CANNON_GRAVITY * m * m
+	t["aim"] = _lob(pos, _center, T.CANNON_FLIGHT / m, float(t["g"])).angle()  # the barrel points along the arc
+
+
+## A snowball's lob from where it is to the soldier. Its time in the air is capped so the top of the arc stays below
+## the HUD line: thrown from the top it just drops (a lob up there would leave the screen), from a side it arcs.
+func _lob_snow(t: Dictionary, m: float) -> void:
+	var pos: Vector2 = t["pos"]
+	var top := _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR
+	if pos.y < top:
+		pos.y = top  # thrown from up top: it appears below the HUD line, out of a little white puff, not behind it
+		t["pos"] = pos
+		t["pop"] = true
+	var dist := pos.distance_to(_center)
+	var g := T.SNOW_GRAVITY * m * m
+	var room := maxf(0.0, pos.y - (_rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR))  # how high it may rise
+	var drop := maxf(0.0, _center.y - pos.y)
+	var most := (sqrt(2.0 * g * room) + sqrt(2.0 * g * (room + drop))) / g  # the longest flight that rises <= room
+	var secs := minf(clampf(dist / (T.SNOW_SPEED * m), T.SNOW_T_MIN / m, T.SNOW_T_MAX / m), most)
+	t["r"] = float(T.THREAT_R["snowball"])
+	t["d_prev"] = dist
+	t["g"] = g
+	t["vel"] = _lob(pos, _center, secs, g)
+
+
+## The attack dog (D-121) always starts just off a side edge on the ground strip: the spawn angle only picks the side.
+func _place_dog(t: Dictionary, m: float) -> void:
+	var side := signf(((t["pos"] as Vector2) - _center).x)
+	if absf(((t["pos"] as Vector2) - _center).x) < 1.0:
+		side = 1.0 if rng.randf() < 0.5 else -1.0
+	var x := _rect.end.x + T.DOG_HALF_W + 16.0 if side > 0.0 else _rect.position.x - T.DOG_HALF_W - 16.0  # unseen
+	var pos := Vector2(x, _ground_y() - T.DOG_UP)
+	# A longer run in (a wider screen) is run faster, so the warning time is about the same on every screen shape
+	var reach := clampf((absf(x - _center.x) - T.DOG_LEAP_DIST) / T.DOG_RUN_REF, 1.0, 1.4)
+	t["pos"] = pos
+	t["d_prev"] = pos.distance_to(_center)
+	t["side"] = side
+	t["vel"] = Vector2(-side * T.DOG_SPEED * m * reach, 0.0)
+	t["act"] = "enter"  # enter -> bark -> run -> crouch -> leap; then hop -> flee once blocked or after a bite
+	t["act_t"] = 0.0
+	t["g"] = T.DOG_GRAVITY * m * m
+	t["m"] = m
+	t["bark_at"] = -1.0  # age when it barked, stopped just inside the edge
+
+
+## The ninja cat's second spot: CAT_HOP_MIN..MAX round from the first (seen from the soldier), staying inside the
+## spawn band, at the screen edge.
+func _cat_second_spot(first: float) -> Vector2:
+	var lo := -PI + T.SPAWN_EDGE_ANGLE
+	var hi := -T.SPAWN_EDGE_ANGLE
+	var hop := rng.randf_range(T.CAT_HOP_MIN, T.CAT_HOP_MAX)
+	var s := 1.0 if rng.randf() < 0.5 else -1.0
+	var a := first + s * hop
+	if a < lo or a > hi:
+		a = first - s * hop  # no room that way: go round the other way
+	a = clampf(a, lo, hi)
+	var dir := Vector2.from_angle(a)
+	return _center + dir * _edge_dist(dir, T.CAT_INSET, T.CAT_TOP_PAD)
 
 
 ## A grenade is lobbed from a side wall in a gravity arc: either straight at him, or short so it lands on the ground
@@ -536,6 +752,37 @@ func _update_threats(dt: float) -> void:
 			if _update_burst(t, dt):
 				gone.append(t)
 			continue
+		if kind in CUSTOM:
+			# The animal wave (D-121) and the heavy wave move and collide in their own functions: arcs, leaps,
+			# hops, smoke, splats and cracks
+			var done := false
+			match kind:
+				"arrows":
+					done = _update_archer(t, dt)
+				"arrow":
+					done = _update_arrow(t, dt)
+				"dog":
+					done = _update_dog(t, dt)
+				"cat":
+					done = _update_cat(t, dt)
+				"cannon":
+					done = _update_cannon(t, dt)
+				"ball":
+					done = _update_ball(t, dt)
+				"snowball":
+					done = _update_snowball(t, dt)
+				"rockfall":
+					done = _update_rockfall(t, dt)
+				"rock":
+					done = _update_rock(t, dt)
+				"chip":
+					t["rot"] += float(t["spin"]) * dt
+					done = _fly_out(t, dt, 1.0)
+			if done:
+				gone.append(t)
+			if not running:
+				break  # an arrow, a bite, a ball or a rock ended the game
+			continue
 		if kind == "rocket":
 			var sp := minf(float(t["max"]), float(t["speed"]) + T.ROCKET_ACCEL * dt)
 			t["speed"] = sp
@@ -608,6 +855,7 @@ func _update_threats(dt: float) -> void:
 			gone.append(t)  # slipped past him (a wide Tesla wiggle can): never leave it counting forever off screen
 		t["d_prev"] = d
 	for t in gone:
+		t["gone"] = true  # out of play: a ninja cat waiting on its fan reads this
 		threats.erase(t)  # harmless after _die(): the list is already empty
 	if running:
 		threats.append_array(_born)
@@ -620,19 +868,26 @@ func _shield_covers(angle: float) -> bool:
 
 func _deflect(t: Dictionary) -> void:
 	var n := ((t["pos"] as Vector2) - _center).normalized()
-	var v: Vector2 = (t["vel"] as Vector2).bounce(n) * T.DEFLECT_SPEED_MULT
+	var heavy: bool = t["kind"] == "ball"  # a cannon ball thuds away slower than it came
+	var v: Vector2 = (t["vel"] as Vector2).bounce(n) * (T.CANNON_DEFLECT if heavy else T.DEFLECT_SPEED_MULT)
 	if t["kind"] == "grenade":
 		# Flung well clear (it falls only gently from now on) rather than dropped back on his head
 		v = v.normalized() * maxf(v.length(), T.GRENADE_DEFLECT_MIN)
 		t["out_at"] = t["age"]
 	t["vel"] = v
 	t["state"] = "out"
+	t["block_ang"] = n.angle()  # where on the ring it was blocked (the smoke test checks a volley's spread)
+	if t["kind"] == "arrow":
+		t["spin"] = v.angle()  # from now on it's drawn spinning from this heading
 	var at := _center + n * (T.SHIELD_RADIUS + float(t["r"]) + 1.0)
 	t["pos"] = at
 	if t["kind"] == "tesla":
 		t["core"] = at  # carry on from where it bounced, still wiggling
 		t["phase"] = -TAU * T.TESLA_FREQ * float(t["age"])
-	_on_block(_center + n * T.SHIELD_RADIUS, 1)
+	if heavy:
+		_shake = maxf(_shake, T.SHAKE_TIME * T.CANNON_SHAKE)  # a heavy thump you feel...
+		Audio.sfx("click", 0.3)  # ...and hear
+	_on_block(_center + n * T.SHIELD_RADIUS, int(t.get("points", 1)))  # cannon balls 3, fire arrows 2, the rest 1
 
 
 ## The homing missile (D-114): while far out it bends round toward the side the shield isn't covering (as fast as
@@ -754,6 +1009,431 @@ func _bullet(gun: Dictionary) -> Dictionary:
 		"phase": 0.0, "d_prev": dist, "vel": dir * T.BULLET_SPEED * float(gun["m"]) * reach}
 
 
+# ---------------------------------------------------------------- the animal wave (D-121, D-122)
+## The archer: a bow glint for ARROW_TELEGRAPH, then ARROW_SHOTS arrows ARROW_GAP apart on (nearly) one arc; each
+## arrow is its own threat. Then the bow fades away. Arrows go into `_born`, like bullets. True when finished.
+func _update_archer(t: Dictionary, dt: float) -> bool:
+	t["shot_age"] += dt
+	if t["state"] == "spent":
+		return t["shot_age"] >= T.ARROW_BOW_FADE
+	if t["age"] < t["tele"]:
+		return false
+	# Timed from the end of the glint, so a slow frame looses late arrows now instead of skipping them
+	var due := mini(T.ARROW_SHOTS, floori((float(t["age"]) - float(t["tele"])) / T.ARROW_GAP) + 1)
+	while int(t["shots"]) < due:
+		_born.append(_arrow(t, int(t["shots"])))
+		t["shots"] += 1
+		t["shot_age"] = 0.0
+		Audio.sfx("click", 1.3, -8.0)  # the twang
+	if int(t["shots"]) >= T.ARROW_SHOTS:
+		t["state"] = "spent"  # nothing more to loose: stops counting as a live threat
+	return false
+
+
+## One arrow of a volley: lobbed from the bow at the soldier. The i-th one hangs ARROW_FAN longer in the air, so the
+## volley fans out a little but crosses the shield ring at nearly the same angle: one held shield blocks them all.
+func _arrow(bow: Dictionary, i: int) -> Dictionary:
+	var fire: bool = bow.get("fire", false)
+	var m: float = float(bow["m"]) * (T.FIRE_ARROW_SPEED if fire else 1.0)  # fire: the same arc, played quicker
+	var start: Vector2 = (bow["emitter"] as Vector2) + Vector2(-float(bow["side"]) * 14.0, 0.0)
+	var g := T.ARROW_GRAVITY * m * m
+	var secs := clampf(absf(_center.x - start.x) / (T.ARROW_VX * m), T.ARROW_T_MIN / m, T.ARROW_T_MAX / m)
+	secs *= 1.0 + T.ARROW_FAN * i
+	return {"kind": "arrow", "pos": start, "age": 0.0, "state": "in", "r": float(T.THREAT_R["arrow"]),
+		"phase": rng.randf() * TAU, "d_prev": start.distance_to(_center), "vel": _lob(start, _center, secs, g), "g": g,
+		"spin": 0.0, "fire": fire, "points": T.FIRE_ARROW_POINTS if fire else 1}
+
+
+## An arrow in flight. Blocked: it spins away. Reaching him: a hit, unless he's blinking after one (then it flies
+## through). Landing in the grass (a miss): it sticks there point first and fades: cosmetic only. True when finished.
+func _update_arrow(t: Dictionary, dt: float) -> bool:
+	var st: String = t["state"]
+	if st == "stuck":
+		return float(t["age"]) - float(t["stuck_at"]) >= T.ARROW_STICK + T.ARROW_FADE
+	var g: float = t["g"] * (T.ARROW_OUT_GRAVITY if st == "out" else 1.0)
+	var vel: Vector2 = (t["vel"] as Vector2) + Vector2(0.0, g * dt)
+	t["vel"] = vel
+	var pos: Vector2 = (t["pos"] as Vector2) + vel * dt
+	t["pos"] = pos
+	if st == "out":
+		t["spin"] += T.ARROW_SPIN * dt
+		return not _rect.grow(T.OFFSCREEN_MARGIN).has_point(pos) or pos.y > _ground_y() + 40.0
+	if pos.y >= _ground_y() + 6.0:
+		t["pos"] = Vector2(pos.x, _ground_y() + 6.0)
+		t["state"] = "stuck"
+		t["stuck_at"] = t["age"]
+		t["stuck_ang"] = vel.angle()
+		for i in 3:  # a little kick of dirt
+			_sparks.append({"pos": t["pos"], "age": 0.0, "col": Config.color("muted"), "ang": -PI / 2.0 + (i - 1) * 0.6})
+		return false
+	var d := pos.distance_to(_center)
+	var ring := T.SHIELD_RADIUS + float(t["r"])
+	if float(t["d_prev"]) > ring and d <= ring and _shield_covers((pos - _center).angle()):
+		_deflect(t)
+		return false
+	if d <= T.BODY_HIT_RADIUS and not t.get("through", false):
+		if invuln > 0.0:
+			t["through"] = true  # he's blinking: it passes through him and sticks in the grass behind
+		else:
+			_sparks.append({"pos": pos, "age": 0.0, "col": Config.color("fire"), "ang": rng.randf() * TAU})
+			_threat_hit()
+			return true
+	elif d > float(t["d_prev"]) and not _rect.grow(T.OFFSCREEN_MARGIN).has_point(pos):
+		return true
+	t["d_prev"] = d
+	return false
+
+
+## The attack dog: runs in along the ground until it's just inside the edge, stops there to bark (WOOF! on screen
+## too, for muted phones) for DOG_STOP, runs on, crouches for DOG_CROUCH, then leaps on an arc worked out to meet the
+## shield ring DOG_CROSS above the horizon on its side. The stop and the crouch never get shorter with the waves.
+## Blocked or after a bite, it's knocked back, lands and runs off the way it came (D-122: never hurt). True once it
+## has left the screen.
+func _update_dog(t: Dictionary, dt: float) -> bool:
+	var pos: Vector2 = t["pos"]
+	var side: float = t["side"]
+	var floor_y := _ground_y() - T.DOG_UP
+	t["act_t"] += dt
+	match t["act"]:
+		"enter", "run":
+			pos += (t["vel"] as Vector2) * dt
+			pos.y = floor_y  # on the ground, wherever the ground is now (the screen may have been resized)
+			var stop := _rect.size.x * 0.5 - T.DOG_HALF_W - 4.0  # all of it in sight, tail tip included
+			if t["act"] == "enter" and absf(pos.x - _center.x) <= stop:
+				pos.x = _center.x + side * stop
+				t["act"] = "bark"
+				t["act_t"] = 0.0
+				t["bark_at"] = t["age"]
+				Audio.sfx("click", 0.5)  # woof!
+			elif absf(pos.x - _center.x) <= T.DOG_LEAP_DIST:
+				pos.x = _center.x + side * T.DOG_LEAP_DIST
+				t["act"] = "crouch"
+				t["act_t"] = 0.0
+		"bark":
+			pos.y = floor_y
+			if float(t["act_t"]) >= T.DOG_STOP:
+				t["act"] = "run"
+				t["act_t"] = 0.0
+		"crouch":
+			pos.y = floor_y
+			if float(t["act_t"]) >= T.DOG_CROUCH:
+				t["act"] = "leap"
+				t["act_t"] = 0.0
+				t["vel"] = _dog_leap(pos, side, float(t["g"]))
+		"leap", "hop":
+			var vel: Vector2 = (t["vel"] as Vector2) + Vector2(0.0, float(t["g"]) * dt)
+			t["vel"] = vel
+			pos += vel * dt
+			if pos.y >= floor_y and vel.y > 0.0:
+				pos.y = floor_y  # landed: off it goes, the way it came
+				t["act"] = "flee"
+				t["act_t"] = 0.0
+				t["state"] = "out"
+				t["vel"] = Vector2(side * T.DOG_FLEE_SPEED, 0.0)
+		"flee":
+			pos += (t["vel"] as Vector2) * dt
+			pos.y = floor_y
+			t["pos"] = pos
+			return pos.x < _rect.position.x - 60.0 or pos.x > _rect.end.x + 60.0
+	t["pos"] = pos
+	if t["act"] != "leap" or t["state"] != "in":
+		return false
+	var d := pos.distance_to(_center)
+	var ring := T.SHIELD_RADIUS + float(t["r"])
+	var n := (pos - _center).normalized()
+	if float(t["d_prev"]) > ring and d <= ring and _shield_covers(n.angle()):
+		t["block_ang"] = n.angle()
+		_dog_knock(t)
+		_on_block(_center + n * T.SHIELD_RADIUS, 1, true)  # boing! it bounces off, unhurt
+	elif d <= T.BODY_HIT_RADIUS:
+		_dog_knock(t)  # first, so take_hit's sweep doesn't knock it a second time
+		_threat_hit()  # the bite (blinking after a hit still protects)
+	t["d_prev"] = d
+	return false
+
+
+## The leap's launch velocity: an arc from `from` that passes through the crossing point (on the shield ring,
+## DOG_CROSS above the horizon on the dog's side) and comes down on the soldier. Sideways it moves at a steady w, so
+## it reaches the crossing point at a = to_cross / w and him at b = to_him / w. Asking the gravity arc
+## y(t) = rel.y + vy * t + g t^2 / 2 to hit both points gives two equations; taking vy out of them leaves
+## w^2 = g (to_cross - to_him) / 2 / ((cross.y - rel.y) / to_cross + rel.y / to_him), then vy from y(b) = 0.
+func _dog_leap(from: Vector2, side: float, g: float) -> Vector2:
+	var ring := T.SHIELD_RADIUS + float(T.THREAT_R["dog"])
+	var cross := Vector2(side * cos(T.DOG_CROSS), -sin(T.DOG_CROSS)) * ring  # from the shield centre
+	var rel := from - _center
+	var to_him := absf(rel.x)
+	var to_cross := to_him - absf(cross.x)
+	var denom := (cross.y - rel.y) / to_cross + rel.y / to_him if to_cross > 1.0 else 0.0
+	if denom >= 0.0:
+		return _lob(from, _center, 0.6, g)  # never with the tuned numbers: just jump at him
+	var w := sqrt(0.5 * g * (to_cross - to_him) / denom)
+	var secs := to_him / w
+	return Vector2(-side * w, (-rel.y - 0.5 * g * secs * secs) / secs)
+
+
+## Blocked, or it just bit him, or a hit swept the area: the dog is knocked back in a hop, lands and runs off.
+func _dog_knock(t: Dictionary) -> void:
+	t["state"] = "out"  # harmless from here on, and it no longer holds up the next spawn
+	t["act"] = "hop"
+	t["act_t"] = 0.0
+	t["g"] = T.DOG_GRAVITY
+	t["vel"] = Vector2(float(t["side"]) * T.DOG_KNOCK_VX, -T.DOG_KNOCK_VY)
+
+
+## The ninja cat: crouches at its spot (the warning), throws a shuriken, holds the pose, vanishes in a puff, pops up
+## at its second spot and does it again, then vanishes for good. Only the shurikens collide. True when it's gone.
+func _update_cat(t: Dictionary, dt: float) -> bool:
+	t["act_t"] += dt
+	match t["act"]:
+		"crouch":
+			if float(t["act_t"]) >= T.CAT_CROUCH:
+				var fan: Array[Dictionary] = []
+				for k in 3:  # a tight fan of three stars
+					fan.append(_shuriken(t, k - 1))
+				_born.append_array(fan)
+				t["fan"] = fan  # it only comes back for its second throw once all three are dealt with
+				t["throws"] += 1
+				t["act"] = "throw"
+				t["act_t"] = 0.0
+				Audio.sfx("click", 2.2, -8.0)  # fwip
+				if int(t["throws"]) >= T.CAT_THROWS:
+					t["state"] = "spent"  # nothing more to throw: stops counting as a live threat
+		"throw":
+			if float(t["act_t"]) >= T.CAT_THROW_POSE:
+				_puff(t["emitter"])
+				if int(t["throws"]) >= T.CAT_THROWS:
+					return true
+				t["act"] = "gone"
+				t["act_t"] = 0.0
+		"gone":
+			if float(t["act_t"]) >= T.CAT_BLINK and _fan_done(t["fan"]):
+				t["emitter"] = t["emitter2"]
+				t["pos"] = t["emitter2"]
+				_puff(t["emitter"])
+				t["act"] = "crouch"
+				t["act_t"] = 0.0
+	return false
+
+
+## One star of a throw: k = -1, 0, 1 across the fan. The fan is set where it matters, at the shield: star k is aimed
+## through the point on the ring k * SHURIKEN_FAN / 2 round from the straight line, so the three always cross within
+## SHURIKEN_FAN of each other (one held shield blocks all three) and all still fly at him. They leave the paw a
+## little apart, the outer two just behind, so the throw reads as three stars.
+## True once every star of a fan is blocked, has hit, or has left: it is no longer "in" or no longer in play.
+func _fan_done(fan: Array[Dictionary]) -> bool:
+	for star in fan:
+		if star["state"] == "in" and not star.get("gone", false):
+			return false
+	return true
+
+
+func _shuriken(cat: Dictionary, k: int) -> Dictionary:
+	var em: Vector2 = cat["emitter"]
+	var dir := (_center - em).normalized()
+	var start := em + dir * (24.0 - absf(k) * T.SHURIKEN_FAN_LAG) + dir.orthogonal() * (k * T.SHURIKEN_FAN_GAP)
+	var ring := T.SHIELD_RADIUS + float(T.THREAT_R["shuriken"])
+	var through := _center + (-dir).rotated(k * T.SHURIKEN_FAN * 0.5) * ring
+	var dist := start.distance_to(_center)
+	var reach := clampf(dist / T.ARRIVAL_REF_DIST, 1.0, 1.4)
+	return {"kind": "shuriken", "pos": start, "age": 0.0, "state": "in", "r": float(T.THREAT_R["shuriken"]),
+		"phase": 0.0, "d_prev": dist,
+		"vel": (through - start).normalized() * T.SHURIKEN_SPEED * float(cat["m"]) * reach}
+
+
+## A puff of smoke (grey, a cat's) or of snow (white, a splat).
+func _puff(at: Vector2, white: bool = false) -> void:
+	_puffs.append({"pos": at, "age": 0.0, "col": Config.color("text") if white else Config.color("muted")})
+
+
+# ---------------------------------------------------------------- the heavy wave: cannon, snowballs, rocks
+## Moves something falling under gravity t.g (state "in") and says what happened this frame: blocked by the shield,
+## reached him, hit the ground, gone off screen, or nothing yet.
+func _fly(t: Dictionary, dt: float) -> int:
+	var vel: Vector2 = (t["vel"] as Vector2) + Vector2(0.0, float(t["g"]) * dt)
+	t["vel"] = vel
+	var pos: Vector2 = (t["pos"] as Vector2) + vel * dt
+	t["pos"] = pos
+	var d := pos.distance_to(_center)
+	var prev: float = t["d_prev"]
+	t["d_prev"] = d
+	var ring := T.SHIELD_RADIUS + float(t["r"])
+	if prev > ring and d <= ring and _shield_covers((pos - _center).angle()):
+		return Fly.BLOCKED
+	if d <= T.BODY_HIT_RADIUS:
+		return Fly.REACHED
+	if pos.y >= _ground_y():
+		return Fly.GROUND
+	if d > prev and not _rect.grow(T.OFFSCREEN_MARGIN).has_point(pos):
+		return Fly.GONE
+	return Fly.NONE
+
+
+## Something harmless flying away under gravity (a deflected ball or rock, a chip). True once it's off screen or
+## down in the ground.
+func _fly_out(t: Dictionary, dt: float, gravity: float) -> bool:
+	var vel: Vector2 = (t["vel"] as Vector2) + Vector2(0.0, float(t["g"]) * gravity * dt)
+	t["vel"] = vel
+	var pos: Vector2 = (t["pos"] as Vector2) + vel * dt
+	t["pos"] = pos
+	return not _rect.grow(T.OFFSCREEN_MARGIN).has_point(pos) or pos.y > _ground_y() + 30.0
+
+
+## The cannon: the barrel shows with its fuse fizzing for CANNON_TELEGRAPH, then BOOM (smoke, flash, sound) and the
+## ball is away on its slow, high arc. Then the cannon fades. True when it's finished.
+func _update_cannon(t: Dictionary, dt: float) -> bool:
+	t["shot_age"] += dt
+	if t["state"] == "spent":
+		return t["shot_age"] >= T.CANNON_FADE
+	if t["age"] < t["tele"]:
+		return false
+	var m: float = t["m"]
+	var start: Vector2 = (t["emitter"] as Vector2) + Vector2.from_angle(float(t["aim"])) * 22.0
+	_born.append({"kind": "ball", "pos": start, "age": 0.0, "state": "in", "r": float(T.THREAT_R["ball"]),
+		"phase": 0.0, "d_prev": start.distance_to(_center), "g": t["g"], "points": T.CANNON_POINTS,
+		"vel": _lob(start, _center, T.CANNON_FLIGHT / m, float(t["g"]))})
+	t["state"] = "spent"  # fired: stops counting as a live threat (its ball counts now)
+	t["shot_age"] = 0.0
+	_puff(start)
+	for i in 6:  # the muzzle flash inside the smoke
+		var col := Config.color("fire") if i % 2 == 0 else Color.WHITE
+		_sparks.append({"pos": start, "age": 0.0, "col": col, "ang": float(t["aim"]) + (i - 2.5) * 0.35})
+	Audio.sfx("click", 0.4)  # BOOM
+	return false
+
+
+## The cannon ball: a slow, high arc at him. Blocked, it thuds away (3 points and a little shake: _deflect); it
+## hits like any threat. True when it's finished.
+func _update_ball(t: Dictionary, dt: float) -> bool:
+	if t["state"] == "out":
+		if _fly_out(t, dt, T.CANNON_OUT_GRAVITY):
+			if (t["pos"] as Vector2).y > _ground_y():
+				_dust(t["pos"])
+				Audio.sfx("click", 0.3, -6.0)  # it lands with a thud
+			return true
+		return false
+	match _fly(t, dt):
+		Fly.BLOCKED:
+			_deflect(t)
+		Fly.REACHED:
+			_sparks.append({"pos": t["pos"], "age": 0.0, "col": Config.color("fire"), "ang": rng.randf() * TAU})
+			_threat_hit()
+			return true
+		Fly.GROUND, Fly.GONE:
+			return true
+	return false
+
+
+## A snowball. Blocked: it splats into a white puff (1 point). Reaching him: no HP lost and never the end of a run,
+## but the streak is broken and the shield freezes for SNOW_FREEZE seconds (it turns at most FROZEN_TURN rad/s),
+## unless he's still blinking after a hit. True when it's finished.
+func _update_snowball(t: Dictionary, dt: float) -> bool:
+	if float(t.get("wait", 0.0)) > 0.0:
+		t["wait"] -= dt  # the second of a pair, not thrown yet (and not drawn)
+		return false
+	if t.get("pop", false):
+		t["pop"] = false
+		_puff(t["pos"], true)
+	match _fly(t, dt):
+		Fly.BLOCKED:
+			var at := _center + ((t["pos"] as Vector2) - _center).normalized() * T.SHIELD_RADIUS
+			_on_block(at, 1)
+			_puff(at, true)
+			return true
+		Fly.REACHED:
+			_freeze_shield()
+			_puff(t["pos"], true)
+			return true
+		Fly.GROUND:
+			_puff(Vector2((t["pos"] as Vector2).x, _ground_y()), true)
+			return true
+		Fly.GONE:
+			return true
+	return false
+
+
+func _freeze_shield() -> void:
+	if not running or invuln > 0.0:
+		return  # blinking after a hit protects from snow too
+	frozen = T.SNOW_FREEZE  # a second snowball restarts the clock, it doesn't stack
+	streak = 0  # a miss is a miss, even a harmless one
+	Audio.sfx("click", 1.5, -4.0)  # a crisp crunch: not the hit sound, nothing hurt him
+	Audio.vibrate(25)
+	for i in 8:  # a burst of frost along the shield
+		var at := _center + Vector2.from_angle(aim + T.SHIELD_HALF_ARC * (i / 3.5 - 1.0)) * T.SHIELD_RADIUS
+		var col := Config.color("ice") if i % 2 == 0 else Config.color("text")
+		_sparks.append({"pos": at, "age": 0.0, "col": col, "ang": aim + (i - 3.5) * 0.3})
+
+
+## The rockfall: invisible, it drops ROCK_COUNT rocks from the top, ROCK_GAP apart. True once all are dropped.
+func _update_rockfall(t: Dictionary, dt: float) -> bool:
+	var due := mini(T.ROCK_COUNT, floori(float(t["age"]) / T.ROCK_GAP) + 1)
+	while int(t["dropped"]) < due:
+		_born.append(_rock(t, int(t["dropped"])))
+		t["dropped"] += 1
+	return int(t["dropped"]) >= T.ROCK_COUNT
+
+
+## One rock: trickles dust for ROCK_WARN just below the HUD line (the warning), up to ROCK_SPREAD either side of the
+## soldier, then breaks loose and falls under gravity onto him, drifting in. The first of a fall is always big (so
+## every fall can show a crack).
+func _rock(fall: Dictionary, i: int) -> Dictionary:
+	var m: float = fall["m"]
+	var big := i == 0 or rng.randf() >= T.ROCK_SMALL_CHANCE
+	var top := _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR
+	var start := Vector2(_center.x + rng.randf_range(-T.ROCK_SPREAD, T.ROCK_SPREAD), top)
+	var g := T.ROCK_GRAVITY * m * m
+	var vy := T.ROCK_VY0 * m
+	var secs := (-vy + sqrt(vy * vy + 2.0 * g * (_center.y - start.y))) / g  # time to fall to his shoulders
+	return {"kind": "rock", "pos": start, "age": 0.0, "state": "in", "phase": 0.0, "big": big,
+		"r": float(T.THREAT_R["rock"]) if big else T.ROCK_SMALL_R, "d_prev": start.distance_to(_center), "g": g,
+		"vel": Vector2((_center.x - start.x) / secs, vy), "rot": rng.randf() * TAU,
+		"spin": rng.randf_range(-T.ROCK_SPIN, T.ROCK_SPIN), "wait": T.ROCK_WARN}
+
+
+## A falling rock. Blocked: a small one bounces away, a big one cracks into two small chips that fly off harmlessly
+## (1 point either way). It hits like any threat; one that misses thumps into the grass. True when it's finished.
+func _update_rock(t: Dictionary, dt: float) -> bool:
+	if float(t["wait"]) > 0.0:
+		t["wait"] -= dt  # still trickling dust: it hasn't broken loose yet
+		if float(t["wait"]) <= 0.0:
+			_dust(t["pos"])
+		return false
+	t["rot"] += float(t["spin"]) * dt
+	if t["state"] == "out":
+		return _fly_out(t, dt, 1.0)
+	match _fly(t, dt):
+		Fly.BLOCKED:
+			if not t["big"]:
+				_deflect(t)
+				return false
+			var n := ((t["pos"] as Vector2) - _center).normalized()
+			var at := _center + n * (T.SHIELD_RADIUS + float(t["r"]))
+			_on_block(_center + n * T.SHIELD_RADIUS, 1)
+			for k in 2:  # crack! two chips fly off either side of where it struck
+				var dir := n.rotated(0.9 if k == 0 else -0.9)
+				_born.append({"kind": "chip", "pos": at, "age": 0.0, "state": "out", "r": 0.0, "phase": 0.0,
+					"vel": dir * T.CHIP_SPEED, "g": T.ROCK_GRAVITY, "rot": float(t["rot"]),
+					"spin": T.ROCK_SPIN * (2.0 if k == 0 else -2.0)})
+			_dust(at)
+			Audio.sfx("click", 0.7)
+			return true
+		Fly.REACHED:
+			_sparks.append({"pos": t["pos"], "age": 0.0, "col": Config.color("fire"), "ang": rng.randf() * TAU})
+			_threat_hit()
+			return true
+		Fly.GROUND:
+			_dust(Vector2((t["pos"] as Vector2).x, _ground_y()))
+			return true
+		Fly.GONE:
+			return true
+	return false
+
+
+func _dust(at: Vector2) -> void:
+	for i in 5:
+		_sparks.append({"pos": at, "age": 0.0, "col": Config.color("muted"), "ang": -PI / 2.0 + (i - 2) * 0.55})
+
+
 func _crate_heal(t: Dictionary) -> void:
 	if not running:
 		return
@@ -810,7 +1490,9 @@ func _update_laser(t: Dictionary, dt: float) -> bool:
 	return t["beam_age"] >= T.LASER_BEAM_TIME
 
 
-func _on_block(at: Vector2, base: int) -> void:
+## A clean block: score (base + streak bonus), sound, buzz, the shield's flash and a burst of sparks. An animal's
+## block (boing) gets a white-and-yellow star burst and a springy sound instead of fire: nothing got hurt (D-122).
+func _on_block(at: Vector2, base: int, boing: bool = false) -> void:
 	if not running:
 		return
 	blocked += 1
@@ -821,8 +1503,12 @@ func _on_block(at: Vector2, base: int) -> void:
 	Audio.sfx("score", 1.0 + minf(streak, 10) * 0.03)
 	Audio.vibrate(15)
 	shield.flash()
+	if boing:
+		Audio.sfx("click", 1.3)  # boing
 	for i in 8:
 		var col := Config.color("fire") if i % 2 == 0 else Config.color("shield")
+		if boing:
+			col = Config.color("text") if i % 2 == 0 else Config.color("soldier")
 		_sparks.append({"pos": at, "age": 0.0, "col": col, "ang": TAU * i / 8.0 + rng.randf_range(-0.2, 0.2)})
 
 
@@ -846,11 +1532,21 @@ func take_hit() -> void:
 	invuln = T.INVULN_TIME
 	# Clear what's right on top of him, so one bad moment never becomes two hits in a row. Only marked here:
 	# take_hit() can be called from inside the threat loop, so the list must not be swapped out under it.
-	# Emitters (lasers, gunners) are never near him, and a supply crate is a friend: it's never swept away (D-115).
+	# Emitters (lasers, gunners, archers) are never near him, and a supply crate is a friend: it's never swept away
+	# (D-115). Animals are never just deleted (D-122): a dog nearby is knocked back and runs off, a cat vanishes in
+	# a puff of smoke.
 	for t in threats:
-		if not (t["kind"] in NEVER_CLEARED) and t["state"] == "in" \
-				and (t["pos"] as Vector2).distance_to(_center) <= T.HIT_CLEAR_RADIUS:
-			t["dead"] = true
+		if t["kind"] in NEVER_CLEARED or t["state"] != "in" \
+				or (t["pos"] as Vector2).distance_to(_center) > T.HIT_CLEAR_RADIUS:
+			continue
+		match t["kind"]:
+			"dog":
+				_dog_knock(t)
+			"cat":
+				_puff(t["pos"])
+				t["dead"] = true
+			_:
+				t["dead"] = true
 	if hp <= 0:
 		_die()
 
@@ -858,13 +1554,21 @@ func take_hit() -> void:
 func _die() -> void:
 	running = false
 	invuln = 0.0
+	frozen = 0.0
 	soldier.body.visible = true
 	soldier.fall()
 	shield.create_tween().tween_property(shield, "modulate:a", 0.0, 0.3)
 	# Everything still in the air pops, so the game over card sits over a calm scene
 	for t in threats:
 		var p: Vector2 = t["pos"]
-		_sparks.append({"pos": p, "age": 0.0, "col": Config.color("fire"), "ang": rng.randf() * TAU})
+		if t["kind"] in ANIMALS:
+			_puff(p)  # animals just vanish in smoke, never pop in flames (D-122)
+		elif t["state"] != "in" or float(t.get("wait", 0.0)) > 0.0:
+			continue  # already harmless (stuck arrows, spent bows and cannons, chips) or not thrown yet: just gone
+		elif t["kind"] == "snowball":
+			_puff(p, true)
+		else:
+			_sparks.append({"pos": p, "age": 0.0, "col": Config.color("fire"), "ang": rng.randf() * TAU})
 	threats.clear()
 	finished.emit({
 		"score": score,
@@ -875,6 +1579,18 @@ func _die() -> void:
 
 # ---------------------------------------------------------------- drawing: threats and effects (fx node)
 func _draw_fx() -> void:
+	for p in _puffs:
+		# A ninja cat's smoke, drawn under the threats so a cat popping in shows inside it: chunky grey blocks
+		# bursting outward round a white flash, fading as they go
+		var k: float = p["age"] / T.PUFF_TIME
+		var c: Vector2 = p["pos"]
+		var smoke := Color(p["col"], 0.85 * (1.0 - k))
+		for d: Vector2 in PUFF_DIRS:
+			var sz := 18.0 - 8.0 * k
+			fx.draw_rect(Rect2(c + d * (16.0 + 40.0 * k) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), smoke)
+		if k < 0.5:
+			var w := 40.0 * (1.0 - k)
+			fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(Config.color("text"), 0.7 * (1.0 - 2.0 * k)))
 	for t in threats:
 		match t["kind"]:
 			"missile":
@@ -895,6 +1611,34 @@ func _draw_fx() -> void:
 				_draw_homing(t)
 			"crate":
 				_draw_crate(t)
+			"arrows":
+				_draw_archer(t)
+			"arrow":
+				_draw_arrow(t)
+			"dog":
+				_draw_dog(t)
+			"cat":
+				_draw_cat(t)
+			"shuriken":
+				_draw_shuriken(t)
+			"cannon":
+				_draw_cannon(t)
+			# Drawn a little bigger than they collide, like the missile: they must read on a small phone
+			"ball":
+				_draw_round(t["pos"], float(t["r"]) * 1.2, Config.color("ball"), Config.color("ball_edge"),
+					Color(Config.color("ball_edge"), 0.45))
+			"snowball":
+				if float(t.get("wait", 0.0)) <= 0.0:
+					_draw_round(t["pos"], float(t["r"]) * 1.3, Config.color("text"), Color(0, 0, 0, 0.85), Config.color("ice"))
+			"rock":
+				if float(t["wait"]) > 0.0:
+					_draw_trickle(t)
+				else:
+					_draw_rock(t["pos"], float(t["rot"]), 1.25 * float(t["r"]) / float(T.THREAT_R["rock"]))
+			"chip":
+				_draw_rock(t["pos"], float(t["rot"]), 0.5)
+	if frozen > 0.0:
+		_draw_frost()
 	for s in _sparks:
 		var k: float = s["age"] / 0.3
 		var dir := Vector2.from_angle(s["ang"])
@@ -1131,6 +1875,297 @@ func _draw_crate(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(-9, 43, 18, 10), dark)
 	fx.draw_rect(Rect2(-3, 41, 6, 14), Config.color("good"))
 	fx.draw_rect(Rect2(-7, 45, 14, 6), Config.color("good"))
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_archer(t: Dictionary) -> void:
+	# Only the bow peeks in from the wall (the archer is off-screen): a brown bow pointing along the volley's launch,
+	# its string drawn back with an arrow nocked, and a white glint on the arrowhead growing through the warning.
+	# Each arrow twangs the string straight for a moment; once all three are away the bow fades.
+	var em: Vector2 = t["emitter"]
+	var a := 1.0
+	if t["state"] == "spent":
+		a = 1.0 - clampf(float(t["shot_age"]) / T.ARROW_BOW_FADE, 0.0, 1.0)
+	fx.draw_set_transform(em, float(t["aim"]), Vector2.ONE)
+	var dark := Color(0, 0, 0, 0.85 * a)
+	var wood := Color(Config.color("wood"), a)
+	var nocked: bool = t["state"] == "in" and float(t["shot_age"]) > 0.08
+	var pull := -12.0 if nocked else 0.0
+	for r: Rect2 in BOW:
+		fx.draw_rect(r.grow(3.0), dark)
+	if nocked:
+		fx.draw_rect(Rect2(pull - 4.0, -4, 34.0 - pull, 8), dark)
+	for r: Rect2 in BOW:
+		fx.draw_rect(r, wood)
+	var string := Color(Config.color("text"), 0.9 * a)
+	fx.draw_line(Vector2(2, -30), Vector2(2.0 + pull, 0), string, 2.0)
+	fx.draw_line(Vector2(2.0 + pull, 0), Vector2(2, 30), string, 2.0)
+	if nocked:
+		fx.draw_rect(Rect2(pull, -1.5, 22.0 - pull, 3), wood)
+		fx.draw_rect(Rect2(22, -3, 7, 6), Config.color("missile"))
+		fx.draw_rect(Rect2(pull - 2.0, -4, 7, 2), Config.color("text"))
+		fx.draw_rect(Rect2(pull - 2.0, 2, 7, 2), Config.color("text"))
+		if t["fire"]:
+			_flame(Vector2(26, 0), _flicker(t))  # a fire volley: the nocked arrow is already alight
+	if t["state"] == "in" and float(t["age"]) < float(t["tele"]):
+		var k := float(t["age"]) / float(t["tele"])
+		var tip := Vector2(30, 0)
+		var sz := 4.0 + 11.0 * k * (0.7 + 0.3 * _flicker(t))
+		fx.draw_rect(Rect2(tip - Vector2(sz + 5.0, sz + 5.0), Vector2(sz + 5.0, sz + 5.0) * 2.0), Color(Config.color("fire"), 0.3))
+		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), Color.WHITE)
+		fx.draw_rect(Rect2(tip - Vector2(2, sz), Vector2(4, sz * 2.0)), Color.WHITE)
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_arrow(t: Dictionary) -> void:
+	# A thin wooden arrow, grey head, white fletching. Flying it points along its arc; blocked it spins away; a miss
+	# stands in the grass with its head buried, then fades.
+	var st: String = t["state"]
+	var ang: float = t["spin"]
+	var a := 1.0
+	if st == "in":
+		ang = (t["vel"] as Vector2).angle()
+	elif st == "stuck":
+		ang = t["stuck_ang"]
+		a = 1.0 - clampf((float(t["age"]) - float(t["stuck_at"]) - T.ARROW_STICK) / T.ARROW_FADE, 0.0, 1.0)
+	fx.draw_set_transform(t["pos"], ang, Vector2(1.25, 1.25))
+	var dark := Color(0, 0, 0, 0.85 * a)
+	var wood := Color(Config.color("wood"), a)
+	var white := Color(Config.color("text"), a)
+	var burning: bool = t["fire"] and st != "stuck"
+	if burning and st == "in":
+		# A fire arrow's flickering flame trail
+		var trail := 18.0 + 16.0 * _flicker(t)
+		fx.draw_rect(Rect2(-24.0 - trail, -4, trail, 8), Color(Config.color("rocket"), 0.8))
+		fx.draw_rect(Rect2(-22.0 - trail * 0.6, -2, trail * 0.6, 4), Config.color("fire"))
+	var front := 0.0 if st == "stuck" else 14.0  # stuck: everything ahead of the middle is in the ground
+	fx.draw_rect(Rect2(-27, -7, 13, 14), dark)  # fletching outline
+	fx.draw_rect(Rect2(-27, -4, front + 27.0, 8), dark)
+	if st != "stuck":
+		fx.draw_rect(Rect2(11, -6, 14, 12), dark)
+	fx.draw_rect(Rect2(-24, -1.5, front + 24.0, 3), wood)
+	fx.draw_rect(Rect2(-25, -5, 9, 3), white)
+	fx.draw_rect(Rect2(-25, 2, 9, 3), white)
+	if st != "stuck":
+		var grey := Color(Config.color("missile"), a)
+		fx.draw_rect(Rect2(14, -4, 6, 8), grey)
+		fx.draw_rect(Rect2(20, -2, 3, 4), grey)
+	if burning:
+		_flame(Vector2(17, 0), _flicker(t))
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _flame(at: Vector2, f: float) -> void:
+	# A burning tip in the current transform: a flickering glow, a red-orange flame, a hot yellow-white core
+	var glow := 10.0 + 4.0 * f
+	fx.draw_rect(Rect2(at - Vector2(glow, glow), Vector2(glow, glow) * 2.0), Color(Config.color("fire"), 0.3))
+	fx.draw_rect(Rect2(at + Vector2(-7, -6 - 3.0 * f), Vector2(12, 12 + 3.0 * f)), Config.color("rocket"))
+	fx.draw_rect(Rect2(at + Vector2(-4, -3 - 2.0 * f), Vector2(7, 7 + 2.0 * f)), Config.color("fire"))
+	fx.draw_rect(Rect2(at + Vector2(-2, -1), Vector2(3, 3)), Color(1, 1, 0.75))
+
+
+func _draw_dog(t: Dictionary) -> void:
+	# A chunky, friendly brown dog: big eye, floppy dark ear, red collar with a gold tag, tongue out, tail wagging.
+	# It runs in, stops to bark (WOOF!, its tail going like mad), crouches, leaps; knocked back it hops leaning back in
+	# surprise, then scampers off facing away.
+	var pos: Vector2 = t["pos"]
+	var act: String = t["act"]
+	var face: float = t["side"] if act == "flee" else -float(t["side"])  # +1 = facing right
+	var squash := 0.8 if act == "crouch" else 1.0
+	var tilt := 0.0
+	var pose := int(float(t["age"]) * 12.0) % 2  # the two running frames
+	if act == "leap":
+		tilt = clampf((t["vel"] as Vector2).y / 1500.0, -0.35, 0.35) * face  # nose up rising, down falling
+		pose = 2
+	elif act == "hop":
+		tilt = -0.45 * face
+		pose = 2
+	elif act == "crouch" or act == "bark":
+		pose = 0
+	if pose == 2:
+		# Its shadow on the grass while it's in the air, smaller the higher it is
+		var h := clampf((_ground_y() - T.DOG_UP - pos.y) / 200.0, 0.0, 1.0)
+		var w := 30.0 - 14.0 * h
+		fx.draw_rect(Rect2(pos.x - w, _ground_y() - 3.0, w * 2.0, 6.0), Color(0, 0, 0, 0.35))
+	fx.draw_set_transform(pos + Vector2(0, 24.0 * (1.0 - squash)), tilt, Vector2(face, squash))
+	var dark := Color(0, 0, 0, 0.9)
+	var coat := Config.color("dog")
+	var legs: Array = DOG_LEGS[pose]
+	var tip: Rect2 = DOG_TAIL[1 + int(float(t["age"]) * (24.0 if act == "bark" else 10.0)) % 2]
+	for r: Rect2 in DOG_COAT:
+		fx.draw_rect(r.grow(3.0), dark)
+	for r: Rect2 in legs:
+		fx.draw_rect(r.grow(3.0), dark)
+	fx.draw_rect((DOG_TAIL[0] as Rect2).grow(3.0), dark)
+	fx.draw_rect(tip.grow(3.0), dark)
+	fx.draw_rect(DOG_EAR.grow(3.0), dark)
+	for r: Rect2 in legs:
+		fx.draw_rect(r, coat.darkened(0.2))
+	fx.draw_rect(DOG_TAIL[0], coat)
+	fx.draw_rect(tip, coat)
+	for r: Rect2 in DOG_COAT:
+		fx.draw_rect(r, coat)
+	fx.draw_rect(Rect2(-16, 4, 28, 4), coat.lightened(0.3))  # light belly
+	fx.draw_rect(Rect2(16, -24, 16, 4), coat.lightened(0.3))  # lit top of the head
+	fx.draw_rect(Rect2(10, -6, 7, 14), Config.color("bandana"))  # collar
+	fx.draw_rect(Rect2(11, 6, 5, 5), Config.color("soldier"))  # its tag
+	fx.draw_rect(DOG_EAR, Config.color("dog_dark"))
+	fx.draw_rect(Rect2(20, -20, 8, 8), Config.color("text"))  # a big eye...
+	fx.draw_rect(Rect2(24, -18, 4, 5), dark)  # ...looking ahead
+	fx.draw_rect(Rect2(36, -19, 7, 6), dark)  # nose
+	if act != "hop":
+		fx.draw_rect(Rect2(29, 0, 6, 8), Config.color("tongue"))  # panting, not snarling
+	if float(t["bark_at"]) >= 0.0 and float(t["age"]) - float(t["bark_at"]) < T.DOG_BARK_SHOW:
+		# "Woof!": three little lines by its mouth
+		var col := Config.color("text")
+		fx.draw_line(Vector2(48, -18), Vector2(58, -26), col, 3.0)
+		fx.draw_line(Vector2(50, -10), Vector2(62, -10), col, 3.0)
+		fx.draw_line(Vector2(48, -2), Vector2(58, 6), col, 3.0)
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	if float(t["bark_at"]) >= 0.0 and float(t["age"]) - float(t["bark_at"]) < T.DOG_BARK_SHOW:
+		# ...and "WOOF!" over its head, so a muted phone still warns. Drawn unflipped (text can't be mirrored), a bit
+		# toward the middle of the screen so it never runs off the edge.
+		var k := (float(t["age"]) - float(t["bark_at"])) / T.DOG_BARK_SHOW
+		var at := pos + Vector2(face * 34.0 - 80.0, -46.0 - 10.0 * k)
+		var a := 1.0 if k < 0.7 else (1.0 - k) / 0.3
+		fx.draw_string(_font, at + Vector2(2, 2), "WOOF!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0, 0, 0, 0.8 * a))
+		fx.draw_string(_font, at, "WOOF!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(Config.color("text"), a))
+
+
+func _draw_cat(t: Dictionary) -> void:
+	# A chunky black ninja cat with a red headband and big white eyes, facing the soldier, outlined in grey so it
+	# shows on the night sky. Crouched, the shuriken in its raised paw glints brighter (the warning); then it flings
+	# its paw out, and it's gone in a puff.
+	var act: String = t["act"]
+	if act == "gone":
+		return
+	var em: Vector2 = t["emitter"]
+	var face := 1.0 if _center.x >= em.x else -1.0
+	var squash := 0.84 if act == "crouch" else 1.06
+	fx.draw_set_transform(em + Vector2(0, 24.0 * (1.0 - squash)), 0.0, Vector2(face, squash))
+	var edge := Config.color("cat_edge")
+	var body := Config.color("cat")
+	var paw := Rect2(10, -6, 22, 8) if act == "throw" else Rect2(10, -10, 9, 12)  # flung out / raised to throw
+	var flutter := 2.0 * float(int(float(t["age"]) * 8.0) % 2)
+	for r: Rect2 in CAT_SHAPE:
+		fx.draw_rect(r.grow(3.0), edge)
+	fx.draw_rect(paw.grow(3.0), edge)
+	for r: Rect2 in CAT_SHAPE:
+		fx.draw_rect(r, body)
+	fx.draw_rect(paw, body)
+	var red := Config.color("bandana")
+	for r: Rect2 in CAT_BAND_TAILS:
+		fx.draw_rect(Rect2(r.position + Vector2(0, flutter), r.size), red)
+	fx.draw_rect(Rect2(-16, -30, 32, 6), red)  # the headband
+	fx.draw_rect(Rect2(-13, -37, 4, 4), Config.color("tongue"))  # pink ear insides
+	fx.draw_rect(Rect2(11, -37, 4, 4), Config.color("tongue"))
+	fx.draw_rect(Rect2(-6, -22, 8, 8), Config.color("text"))  # big white eyes...
+	fx.draw_rect(Rect2(6, -22, 8, 8), Config.color("text"))
+	fx.draw_rect(Rect2(-1, -20, 3, 5), body)  # ...looking at him
+	fx.draw_rect(Rect2(11, -20, 3, 5), body)
+	fx.draw_rect(Rect2(12, -12, 4, 3), Config.color("tongue"))  # a little pink nose
+	if act == "crouch":
+		var k := clampf(float(t["act_t"]) / T.CAT_CROUCH, 0.0, 1.0)
+		var tip := Vector2(16, -12)
+		var sz := 4.0 + 10.0 * k
+		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(Config.color("text"), 0.25))
+		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), Color.WHITE)
+		fx.draw_rect(Rect2(tip - Vector2(2, sz), Vector2(4, sz * 2.0)), Color.WHITE)
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_cannon(t: Dictionary) -> void:
+	# Only the cannon's muzzle peeks out of the wall, aimed up along its ball's arc: an iron barrel edged in grey, its
+	# fuse fizzing through the warning; at the BOOM it kicks back, then fades away.
+	var em: Vector2 = t["emitter"]
+	var a := 1.0
+	var kick := 0.0
+	if t["state"] == "spent":
+		a = 1.0 - clampf(float(t["shot_age"]) / T.CANNON_FADE, 0.0, 1.0)
+		kick = 10.0 if float(t["shot_age"]) < 0.15 else 0.0
+	# Mirrored on the left wall (side -1), so the fuse is on the barrel's inner side, in sight
+	fx.draw_set_transform(em - Vector2.from_angle(float(t["aim"])) * kick, float(t["aim"]), Vector2(1.0, float(t["side"])))
+	var edge := Color(Config.color("ball_edge"), a)
+	for r: Rect2 in BARREL:
+		fx.draw_rect(r.grow(3.0), edge)
+	for r: Rect2 in BARREL:
+		fx.draw_rect(r, Color(Config.color("ball"), a))
+	fx.draw_rect(Rect2(-38, -8, 46, 3), edge)  # the lit top of the barrel
+	fx.draw_rect(Rect2(12, -12, 3, 24), edge)  # and of the muzzle ring
+	if t["state"] == "in":
+		# The fuse at the back, fizzing brighter as the BOOM nears
+		var k := clampf(float(t["age"]) / float(t["tele"]), 0.0, 1.0)
+		var tip := Vector2(-30, -16)
+		var sz := 4.0 + 8.0 * k * (0.6 + 0.4 * _flicker(t))
+		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(Config.color("fire"), 0.3))
+		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), Config.color("fire"))
+		fx.draw_rect(Rect2(tip - Vector2(2, sz), Vector2(4, sz * 2.0)), Color.WHITE)
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_round(at: Vector2, r: float, fill: Color, edge: Color, shade: Color) -> void:
+	# A chunky ball of radius r (a cannon ball, a snowball): an outlined octagon of two blocks, shaded low on one side
+	# and lit high on the other
+	for q: Rect2 in ROUND:
+		fx.draw_rect(Rect2(at + q.position * (r + 3.0), q.size * (r + 3.0)), edge)
+	for q: Rect2 in ROUND:
+		fx.draw_rect(Rect2(at + q.position * r, q.size * r), fill)
+	fx.draw_rect(Rect2(at + Vector2(0.1, 0.25) * r, Vector2(0.5, 0.4) * r), shade)
+	fx.draw_rect(Rect2(at + Vector2(-0.55, -0.6) * r, Vector2(0.35, 0.3) * r), Color(1, 1, 1, 0.8))
+
+
+func _draw_rock(at: Vector2, rot: float, scale: float) -> void:
+	# A lumpy grey rock, tumbling: dark outline, lit top-left, shaded bottom-right. Small rocks and chips are the same
+	# rock drawn smaller.
+	fx.draw_set_transform(at, rot, Vector2(scale, scale))
+	var dark := Color(0, 0, 0, 0.9)
+	var grey := Config.color("rock")
+	for r: Rect2 in ROCK_SHAPE:
+		fx.draw_rect(r.grow(3.0 / scale), dark)
+	for r: Rect2 in ROCK_SHAPE:
+		fx.draw_rect(r, grey)
+	fx.draw_rect(Rect2(-12, -10, 12, 6), Config.color("missile"))
+	fx.draw_rect(Rect2(-9, -16, 10, 4), Config.color("missile"))
+	fx.draw_rect(Rect2(0, 6, 14, 6), grey.darkened(0.45))
+	fx.draw_rect(Rect2(-6, -2, 6, 4), grey.darkened(0.45))  # a crack-like pit
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+
+
+func _draw_trickle(t: Dictionary) -> void:
+	# A rock about to break loose: grit and pebbles trickling down from where it will fall, thickening as it nears
+	var p: Vector2 = t["pos"]
+	var k := 1.0 - clampf(float(t["wait"]) / T.ROCK_WARN, 0.0, 1.0)
+	var col := Color(Config.color("muted"), 0.5 + 0.5 * k)
+	for i in 4:
+		var fall := fmod(float(t["age"]) * 140.0 + i * 13.0, 46.0)  # each speck drops, then starts again at the top
+		var sz := 4.0 + 3.0 * k
+		fx.draw_rect(Rect2(p + Vector2((i - 1.5) * 9.0, fall - 8.0) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), col)
+	fx.draw_rect(Rect2(p + Vector2(-14, -12), Vector2(28, 6)), Color(Config.color("rock"), 0.6 * k))  # a crumbly lip
+
+
+func _draw_frost() -> void:
+	# A frozen shield: an icy white-blue crust over the arc with twinkling frost, melting away at the very end
+	var a := clampf(frozen / 0.3, 0.0, 1.0)
+	var half := T.SHIELD_HALF_ARC
+	fx.draw_arc(_center, T.SHIELD_RADIUS, aim - half - 0.03, aim + half + 0.03, 24, Color(Config.color("ice"), 0.85 * a), 18.0)
+	fx.draw_arc(_center, T.SHIELD_RADIUS + 3.0, aim - half * 0.85, aim + half * 0.85, 24, Color(1, 1, 1, 0.7 * a), 5.0)
+	for i in 5:
+		var at := _center + Vector2.from_angle(aim + half * 0.9 * (i / 2.0 - 1.0)) \
+			* (T.SHIELD_RADIUS + (12.0 if i % 2 == 0 else -10.0))
+		var sz := 3.0 + 5.0 * (0.5 + 0.5 * sin(_clock * 9.0 + i * 2.1))
+		fx.draw_rect(Rect2(at - Vector2(sz, 1.5), Vector2(sz * 2.0, 3)), Color(1, 1, 1, a))
+		fx.draw_rect(Rect2(at - Vector2(1.5, sz), Vector2(3, sz * 2.0)), Color(1, 1, 1, a))
+
+
+func _draw_shuriken(t: Dictionary) -> void:
+	# A small grey 4-point throwing star, spinning, dark-edged, with a hole in the middle: rects only, cheap to draw
+	fx.draw_set_transform(t["pos"], float(t["age"]) * T.SHURIKEN_SPIN, Vector2(1.15, 1.15))
+	for r: Rect2 in STAR:
+		fx.draw_rect(r.grow(2.5), Color(0, 0, 0, 0.85))
+	for r: Rect2 in STAR:
+		fx.draw_rect(r, Config.color("missile"))
+	fx.draw_rect(Rect2(-2, -11, 4, 5), Config.color("text"))  # a glint on one arm
+	fx.draw_rect(Rect2(-3, -3, 6, 6), Color(0, 0, 0, 0.85))
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 

@@ -212,3 +212,25 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   (Workers Builds: branch main, root directory server, deploy command `npx wrangler deploy`), so a push to main
   updates the leaderboard server; no more pasting code in the dashboard. Dai pushes from his PC.
 
+### D-121 Arrows, attack dogs, ninja cats, cannon, snowballs, rockfall, fire arrows (waves 8–14)
+- status: active
+- decided_by: Dai (2026-11-30)
+- depends_on: D-114, D-116
+- implements: G-THREATS, G-PROGRESS
+- why: Dai's list. Each asks for a new read: a 3-arrow volley from one angle, a dog that stops to bark then leaps
+  (~1.1 s warning), a cat throwing two 3-star fans (the second only after the first is dealt with), a slow cannon
+  ball worth 3, snowballs that freeze the shield (no HP), a rockfall from above, faster fire arrows worth 2.
+
+### D-122 Animals are never hurt
+- status: active
+- decided_by: Dai (2026-11-30)
+- implements: G-ART
+- why: kid-safe and cartoony: a blocked dog bounces off with a boing and runs away; a cat vanishes in a puff; a dog
+  that reaches him "bites" (1 HP) and runs off. No fire sparks or yelps on animals.
+
+### D-123 Snowballs freeze instead of hurt
+- status: active
+- depends_on: D-121
+- implements: G-THREATS
+- why: a gentle threat for variety: a hit costs no HP and never ends a run, but caps how fast the shield turns
+  (4.75 rad/s for touch and keys) for 1.5 s and resets the streak. No freeze during the post-hit blink.

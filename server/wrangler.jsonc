@@ -1,0 +1,13 @@
+// Cloudflare settings for the Shieldbo leaderboard server (resources keep their first name, "shielded") (only needed for `npx wrangler deploy`;
+// the dashboard setup does the same by hand: worker "shielded", D1 "shielded-scores" bound as DB, custom domain).
+{
+  "name": "shielded",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "d1_databases": [
+    { "binding": "DB", "database_name": "shielded-scores", "database_id": "f4fa0b49-c707-4c45-8438-fafb0d31c320" }
+  ],
+  "routes": [
+    { "pattern": "shielded.daiphung.com", "custom_domain": true }
+  ]
+}

@@ -1,0 +1,206 @@
+# Decisions
+
+One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_by`, `caused`, `implements`,
+`references`. When a decision changes, add a new one that `supersedes` the old and set the old to
+`status: superseded`. D-001 to D-099 came with the template; a game's own decisions start at D-100.
+
+---
+### D-001 Godot 4.7, GDScript, GL Compatibility
+- status: active
+- decided_by: Dai (Nov 2026)
+- references: stardust-salvage, Stardust-Rockets (both Godot 4.7)
+- why: same engine as both shipped games, so their proven code, export setup and Android plugins carry over.
+
+### D-002 Portrait 720×1280, touch first, Android app + web
+- status: active
+- decided_by: Dai (Nov 2026)
+- depends_on: D-001
+- why: matches both Stardust games; one layout for phones and browsers (stretch `expand` fills any shape).
+
+### D-003 The gameplay is one scene with a small contract
+- status: active
+- implements: T-CONTRACT
+- why: the shell (screens, pause, saving, modules) never needs to know what the game is, so a new game only
+  replaces `game/gameplay.tscn`. Contract: `score_changed`, `finished(result)`, `start()`, `continue_game()`.
+
+### D-004 One config file per game
+- status: active
+- implements: T-CONFIG
+- why: a reskin is one edit (name, palette, fonts, texts, music, modules) and gameplay reads the same colours.
+
+### D-005 Store modules off by default, loaded only when switched on
+- status: active
+- decided_by: Dai (Nov 2026): ads + remove-ads, Play Store extras, stats + leaderboard
+- depends_on: D-001
+- why: from Salvage's ads/shop/review/updater/reminder/analytics/leaderboard; each needs set-up (IDs, Play
+  Console, a server), so nothing runs until a game is ready for it. Web portals (CrazyGames) are not included.
+
+### D-006 Web-portal friendly by default
+- status: active
+- references: Poki and CrazyGames developer requirements
+- why: Poki forbids splash screens (Config.SHOW_SPLASH = false; the studio name shows on loading instead);
+  CrazyGames forbids custom full-screen buttons on the web (Settings shows Full screen on a PC app only) and
+  wants new players to land in gameplay (Config.SKIP_TITLE_FIRST_RUN). Gameplay start/stop events are signals
+  on the Game autoload, ready for a portal SDK. Auto-pause on focus loss.
+
+### D-007 Graph engineering for every game
+- status: active
+- decided_by: Dai (standing preference)
+- why: Planner → Builder → parallel Reviewers → Synthesizer → Gate; typed decisions; dated status files.
+
+---
+<!-- The game's own decisions start here, at D-100 (what the game is). -->
+
+### D-100 Shielded: what the game is
+- status: active
+- decided_by: Dai (2026-11-29)
+- implements: G-IDEA
+- why: "You are a fortune soldier and only have a shield. Missiles, rockets, laser, Tesla coil or whatever, you use
+  the shield to fight off incoming hordes of enemies." No store modules for now (all MODULES stay false, per D-005).
+
+### D-101 Control: the shield faces the finger
+- status: active
+- depends_on: D-100, D-002
+- implements: G-CORE
+- why: one-finger, touch-first, works the same with a mouse; aiming toward the threat is instantly readable
+  without text. The soldier never moves, so the whole game is about the shield.
+
+### D-102 Four threat kinds, unlocked by wave
+- status: active
+- depends_on: D-100
+- implements: G-THREATS, G-PROGRESS
+- why: the idea names missiles, rockets, lasers and Tesla coils; each asks for a different read (steady, fast,
+  telegraphed, erratic), and unlocking them one by one teaches each before mixing them.
+
+### D-103 Contra colours
+- status: active
+- decided_by: Dai (2026-11-29)
+- implements: G-ART
+- references: Contra (Konami, NES 1988) palette
+- why: Dai asked for the Contra look. Palette lives in `core/config.gd` COLORS (D-004), extra gameplay keys added there.
+
+### D-104 All gameplay tuning in one file: `game/tuning.gd`
+- status: active
+- implements: G-CORE
+- depends_on: D-004
+- why: speeds, angles, wave pacing and sizes are consts in one place (preloaded as `T`), so balancing is one
+  edit and never touches logic. Colours stay in `core/config.gd` (D-004).
+
+### D-105 This game's smoke test lives in `game/tests/`
+- status: active
+- implements: G-TEST
+- references: T-TEST
+- why: the template's `tests/flow_test.gd` drives the template's sample gameplay and breaks for Shielded; it is
+  left untouched (template file). `game/tests/flow_test.tscn` is a copy with the gameplay middle rewritten.
+  Run: `godot --path . res://game/tests/flow_test.tscn ++ --shots=<folder>`.
+
+### D-106 Lasers resolve the instant they fire, against the shield angle
+- status: active
+- implements: G-THREATS
+- depends_on: D-102
+- why: a beam has no travel time, so it is blocked if the shield faces the emitter when it fires (within the
+  arc + grace), else it hits. The telegraph (5 px line, solid 6 px for the last 0.2 s) is the fair warning.
+
+### D-107 Onboarding: wave 1 ends after 4 blocks; clock and hint wait for a real drag + block
+- status: active
+- implements: G-ONBOARD
+- depends_on: D-101
+- why: round 1 Gate found wave 1 "played itself" (shield starts up, missiles came from above). Now onboarding
+  missiles come one at a time from alternating sides, the hint stays until the player has actually dragged AND
+  blocked, and wave 1 ends after `ONBOARD_BLOCKS` (4) blocks instead of on a timer, so nobody leaves it untaught.
+
+### D-108 Gameplay exposes test hooks
+- status: active
+- implements: G-CORE
+- references: G-TEST
+- why: the smoke test needs to drive and read the game without input simulation: `hp`, `running`, `blocked`,
+  `wave`, `threats`, `hint_alpha`, `aim_at(pos)`, `shield_center()`, `spawn(kind, angle, dist)`, `take_hit()`,
+  `clear_threats()`. Not used by the shell.
+
+### D-109 Gameplay sets PROCESS_MODE_PAUSABLE itself
+- status: active
+- implements: T-CONTRACT
+- references: T-SHELL (`main.gd`)
+- why: the shell runs PROCESS_MODE_ALWAYS (so Esc/back work while paused) and gameplay would inherit it and keep
+  running under the pause card; so gameplay must opt in to pausing, first line of `_ready()`. Whether the
+  template should do this for every game is an open question for Dai.
+
+### D-110 Keyboard aiming
+- status: active
+- decided_by: Dai (2026-11-29, "make keyboard work")
+- depends_on: D-101
+- implements: G-CORE
+- why: desktop and web players. Arrows/WASD (physical keys, so AZERTY works) turn the shield at 7 rad/s, clamped to
+  the spawn band; Up/W points straight up. 4.5 rad/s failed the Gate: too slow to cross to a late laser.
+
+### D-111 Gameplay releases aim keys on focus loss
+- status: active
+- depends_on: D-110
+- references: T-SHELL
+- why: on the web Godot loses the key-up when the tab or window loses focus, pinning the shield to one side. The
+  web build also never auto-pauses (no APPLICATION_FOCUS_OUT on web): a shell fix, listed for Dai.
+
+### D-112 Leaderboard: game side first, server later
+- status: superseded (server part, by D-118)
+- decided_by: Dai (2026-11-29)
+- implements: G-BOARD
+- depends_on: D-005
+- why: Dai chose "game side only for now". Module on, API_BASE "" until a worker (copied from Stardust Salvage) is
+  deployed. The title button shows only in debug builds or once API_BASE is set, so a release has no dead end.
+  Dai approved editing screens/, modules/leaderboard.gd (and main.gd wiring) for this.
+
+### D-113 Soldier-style player names
+- status: active
+- implements: G-BOARD, G-ART
+- references: T-MODULES
+- why: kid-safe made-up names ("Sergeant Viper 42") to fit the game; the server's worker must use the same lists.
+
+### D-114 Grenades, machine-gun burst, homing missile at waves 5, 6, 7
+- status: active
+- decided_by: Dai (2026-11-29)
+- depends_on: D-102
+- implements: G-THREATS, G-PROGRESS
+- why: each asks for a new read: a late bounce, holding steady, and a missile that hunts the open side (it locks 20°
+  outside the cover with a click, so the dodge is fair).
+
+### D-115 Supply crate: a friend you must not block
+- status: active
+- decided_by: Dai (2026-11-29)
+- implements: G-THREATS
+- why: +1 HP if it reaches him; it bursts only on the shield's face. Taught by showing: the first crate per install
+  passes through the shield and heals. No crates during wave breaks or unlock intros.
+
+### D-116 First spawn after an unlock is the new kind, alone, from overhead
+- status: active
+- implements: G-ONBOARD, G-PROGRESS
+- depends_on: D-114
+- why: the banner names it, then the player meets it on its own before it joins the mix.
+
+### D-117 Template shell fixes applied to Shielded
+- status: active
+- decided_by: Dai (2026-11-29, "yes" to fixing the template bugs)
+- references: T-SHELL, T-SCREENS
+- why: main.gd sets gameplay PROCESS_MODE_PAUSABLE and shows the game over card if a round ends while paused;
+  screens/gameover.gd stops its count-up on close. Not yet applied to C:\Projects\godot-game-template (writing was
+  blocked earlier; the fixed files were sent to Dai).
+
+### D-118 Leaderboard server live at shielded.daiphung.com
+- status: active
+- decided_by: Dai (2026-11-29, set up in the Cloudflare dashboard)
+- supersedes: D-112 (the "server later" part; the rest of D-112 stands)
+- implements: G-BOARD
+- references: server/worker.js, server/wrangler.jsonc
+- why: worker "shielded" (trimmed from Stardust Salvage's worker: /api/score, /api/board, /api/pilot only), D1
+  "shielded-scores" bound as DB, custom domain shielded.daiphung.com. Config.API_BASE set. Pasted in the dashboard;
+  `npx wrangler deploy` in server/ also works. Confirmed working by Dai (WORLD RANK #1 on the game over card).
+
+### D-119 The game is called Shieldbo
+- status: active
+- decided_by: Dai (2026-11-29, "ShieldBo? like in Rambo?")
+- depends_on: D-100
+- references: G-IDEA, G-ART, G-BOARD
+- why: a playful 80s-action nod that fits the Contra look, and the soldier can be "Shieldbo". A quick web search found no
+  game or app with the name. Keep it a nod: no Rambo name or likeness in the store listing or art. Changed: title,
+  credits, project name, package com.levelunknown.shieldbo, APK name, web loading screen, leaderboard page. Kept: the
+  folder C:\Projects\Shielded, the Cloudflare worker "shielded", D1 "shielded-scores" and shielded.daiphung.com.
+

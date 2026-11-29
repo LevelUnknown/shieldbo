@@ -1,0 +1,99 @@
+extends Node
+## Autoload "Config". Everything that makes this game *this game* and not the template: its name, colours,
+## fonts, texts, and which optional modules are switched on. A new game starts by editing this file.
+## Gameplay code reads it too (Config.COLORS["accent"], Config.GAME_TITLE...). Nothing here changes at run time.
+
+# ---------------------------------------------------------------- who and what
+const GAME_TITLE := "SHIELDBO"  # shown on the title screen (the window title is in project.godot)
+const TAGLINE := "One soldier. One shield. No mercy."  # one short line under the title
+const STUDIO_NAME := "LEVEL UNKNOWN"  # the splash / loading screen
+const STUDIO_LOGO := ""  # optional picture for the splash, e.g. "res://assets/studio_logo.png" ("" = the name in big letters)
+const GAME_LOGO := ""  # optional picture instead of the title text, e.g. "res://assets/logo.png"
+
+# ---------------------------------------------------------------- the look
+# One palette for every screen. Gameplay should use these too, so a reskin is one edit.
+# Contra (Konami, NES) look: night-black sky over jungle green, red-orange fire, gold title, Lance's blue.
+const COLORS := {
+	"bg_top": Color("08081a"),  # the background gradient: night sky...
+	"bg_bottom": Color("0c3214"),  # ...down to dark jungle
+	"panel": Color("101018"),  # cards, menus
+	"panel_edge": Color("f8b800"),  # NES gold
+	"accent": Color("f83800"),  # Contra red-orange: the PLAY button, NEW BEST, highlights
+	"accent_text": Color("fcfcfc"),  # text on an accent button
+	"secondary": Color("005800"),  # jungle green: smaller buttons
+	"text": Color("fcfcfc"),
+	"muted": Color("bcbcbc"),
+	"good": Color("58d854"),
+	"bad": Color("ff3030"),
+	"dots": Color("fca044"),  # the drifting background specks (embers)
+	# gameplay colours (read by game/ only)
+	"shield": Color("3cbcfc"),  # the shield's glow, Lance blue
+	"shield_core": Color("0058f8"),
+	"soldier": Color("f8b800"),
+	"skin": Color("fca044"),
+	"bandana": Color("f83800"),
+	"ground": Color("005800"),
+	"ground_top": Color("00a800"),
+	"missile": Color("bcbcbc"),
+	"rocket": Color("f83800"),
+	"laser": Color("ff3cff"),
+	"tesla": Color("8ff0ff"),
+	"fire": Color("fca044"),
+}
+const FONT_HEADING := "res://assets/fonts/titan-one.woff2"  # big titles ("" or missing file = Godot's default font)
+const FONT_BODY := "res://assets/fonts/lilita-one.woff2"  # everything else
+const CORNER := 10  # corner roundness of buttons and cards (low = squarer, 8-bit feel)
+const MUSIC_TITLE := "res://assets/sounds/music.wav"  # "" = silence. Loops. OGG is smaller: use .ogg for real songs
+const MUSIC_GAME := "res://assets/sounds/music.wav"
+
+# ---------------------------------------------------------------- the opening
+const SHOW_SPLASH := true  # studio splash before loading. Poki forbids splash screens: set false for a Poki build
+const SPLASH_SECONDS := 1.6
+const SKIP_TITLE_FIRST_RUN := false  # true = a brand-new player lands straight in a game (CrazyGames asks for this)
+const PRELOAD: Array[String] = []  # big resources to load behind the progress bar, e.g. ["res://game/art/level1.png"]
+const TAP_TO_START_ON_WEB := true  # browsers only allow sound after a tap, so the web build waits for one
+
+# ---------------------------------------------------------------- texts
+const HOW_TO_PLAY := "Touch and drag: the shield turns to face your finger.\n\nKeyboard: arrow keys turn it, Up points it straight up (WASD works too).\n\nBlock missiles, rockets, lasers and Tesla bolts. A clean block sends them back and scores.\n\nThree hits and the soldier is down."
+const CREDITS := "SHIELDBO\n\nMade by Level Unknown\n\nBuilt with Godot Engine\n\nFonts: Titan One and Lilita One (SIL Open Font License)"
+const PRIVACY_URL := ""  # e.g. "https://yourgame.com/privacy" (shown in Settings when set; Google Play needs one)
+const GAME_OVER_TITLE := "GAME OVER"
+
+# ---------------------------------------------------------------- optional modules (all off in the template)
+# Each needs setting up before it does anything: see modules/README.md. Off = the module is never even loaded.
+const MODULES := {
+	"ads": false,  # AdMob rewarded videos with Google's consent form (Android app only)
+	"shop": false,  # the one-off "Remove ads" purchase on Google Play (needs "ads")
+	"review": false,  # Google Play's in-app "Rate this game" sheet, asked at a happy moment
+	"updater": false,  # Google Play's in-app "Update available" download
+	"reminder": false,  # one daily local notification (asked after a few games)
+	"analytics": false,  # anonymous play stats sent to API_BASE + "/api/e"
+	"leaderboard": true,  # global scores with made-up, kid-safe soldier names (API_BASE + "/api/score" ...). On before
+	# the server exists (D-112): with API_BASE "" the board says "not available yet" and the game over card shows no rank
+}
+
+# ads
+const ADMOB_TEST := true  # true = Google's test videos only. Never watch your own real ads (AdMob bans for it)
+const AD_UNITS := {  # reward kind -> AdMob rewarded unit ID. The gameplay asks for a kind: Services.rewarded("continue", done)
+	"continue": "",  # e.g. "ca-app-pub-1234567890123456/1234567890"
+}
+# shop
+const SHOP_PRODUCT := "remove_ads"  # the one-time product ID in Play Console
+const SHOP_NAME := "Remove Ads"  # what the Settings button calls it
+# analytics + leaderboard
+const API_BASE := "https://shielded.daiphung.com"  # your server, e.g. "https://yourgame.com" (a Cloudflare worker like Stardust Salvage's worker.js)
+# review
+const REVIEW_MAX_ASKS := 3
+const REVIEW_GAP_DAYS := 30
+# reminder
+const REMINDER_HOUR := 18  # local time
+const REMINDER_ASK_AFTER_GAMES := 3
+const REMINDER_TEXTS := [
+	["Your game is waiting", "A quick round before dinner?"],
+	["Ready for a new best?", "Come back and beat your score."],
+]
+const REMINDER_ICON := "ic_notification"  # the small icon in the Android build (see modules/README.md)
+
+
+func color(name: String) -> Color:
+	return COLORS.get(name, Color.MAGENTA)

@@ -1,0 +1,63 @@
+# Project graph
+
+Start here. This file is the map of the project: the parts (nodes) and how they connect (typed edges).
+Decisions are in `decisions.md`; the latest state of work is the newest `status-*.md`.
+
+Edge types (only these): `supersedes`, `depends_on`, `decided_by`, `caused`, `implements`, `references`.
+
+## 1. The game (fill this in when the game is chosen)
+
+| Node | What it is | Edges |
+|---|---|---|
+| G-IDEA | Shieldbo (D-119): a soldier of fortune armed only with a shield turns aside hordes of missiles, rockets, lasers and Tesla bolts; fun = the split-second "got it!" of a block, then the swarm gets thicker | `decided_by` D-100 |
+| G-CORE | Soldier stands at the bottom centre; touch/drag aims a shield arc toward the finger; threats fly in from above and the sides; a block deflects it (score), a miss hits the soldier (lose 1 of 3 HP) | `implements` G-IDEA, `implements` T-CONTRACT, `depends_on` D-101, `decided_by` D-104, `decided_by` D-109 |
+| G-THREATS | Missile, rocket, laser (telegraphed beam), Tesla (zig-zag), grenade (lob + bounce), machine-gun burst (5 bullets), homing missile (locks 20° outside the cover); supply crate is a friend: let it through for +1 HP | `depends_on` G-CORE, `decided_by` D-102, D-106, D-114, D-115 |
+| G-WIN-LOSE | Endless: 3 HP, round ends at 0; score = blocks (+streak bonus); one CONTINUE per run refills 1 HP | `depends_on` G-CORE |
+| G-PROGRESS | Waves: spawn rate and speed rise with time; unlocks rocket 2, laser 3, Tesla 4, grenade 5, burst 6, homing 7; first spawn after an unlock is the new kind alone from overhead | `depends_on` G-CORE, `depends_on` G-THREATS, `decided_by` D-104, D-116 |
+| G-ONBOARD | Wave 1 = 4 blocks of slow missiles, one at a time, from alternating sides (35–60° off vertical, 550 px out); a pulsing "drag" hand ghost shows, and the wave clock waits, until a real drag + block; wave 2 starts after the 4th block | `depends_on` G-CORE, `decided_by` D-107 |
+| G-BOARD | Leaderboard, game side: title button (debug or with a server), board screen `screens/board.gd`, WORLD RANK on the game over card, soldier names; server not deployed yet (API_BASE "") | `depends_on` T-MODULES, `decided_by` D-112, D-113 |
+| G-ART | Contra (Konami NES) palette in `core/config.gd`: night sky, jungle green, red-orange fire, gold, Lance blue; chunky pixel-ish shapes drawn in code | `references` T-CONFIG, `decided_by` D-103 |
+| G-AUDIO | Sounds in `assets/sounds/` (same names) + music | `references` T-AUDIO |
+| G-TEST | `game/tests/flow_test.tscn` + `flow_test.gd`: this game's smoke test (copy of T-TEST with the gameplay middle rewritten: block, all four threats, pause-freeze, game over, continue). Run: `godot --path . res://game/tests/flow_test.tscn ++ --shots=<folder>` | `references` T-TEST, `decided_by` D-105, `depends_on` D-108 |
+
+## 2. The template (already built: change only on purpose)
+
+| Node | File | Edges |
+|---|---|---|
+| T-SHELL | `main.gd` (screen flow, pause, back button, focus loss) | `depends_on` T-SCREENS, T-CORE |
+| T-SCREENS | `screens/` splash, loading, title, settings, info, pause, game over, HUD, background | `depends_on` T-UI |
+| T-UI | `core/ui.gd` building blocks | `depends_on` T-CONFIG |
+| T-CONFIG | `core/config.gd` | `decided_by` D-004 |
+| T-CORE | autoloads Save, Audio, Game, Services | |
+| T-AUDIO | `core/audio.gd` + `assets/sounds/` | `depends_on` T-CORE |
+| T-MODULES | `modules/` (off by default) | `depends_on` T-CORE, `decided_by` D-005 |
+| T-CONTRACT | gameplay ↔ shell: `score_changed`, `finished`, `start()`, `continue_game()` | `decided_by` D-003 |
+| T-TEST | `tests/flow_test.gd` smoke test with screenshots. **No longer matches Shielded** (it uses the template's sample gameplay, e.g. `g.stars`); left untouched, superseded for this game by G-TEST | `references` T-SHELL |
+
+G-CORE `implements` T-CONTRACT. Every G-node lives under `game/`.
+
+## 3. How work flows (the build topology)
+
+```
+            ┌──────────┐     ┌──────────┐
+ request ──▶│ Planner  │────▶│ Builder  │
+            └──────────┘     └────┬─────┘
+                    ┌─────────────┼──────────────┐      (in parallel)
+                    ▼             ▼              ▼
+            ┌─────────────┐ ┌───────────┐ ┌───────────────┐
+            │ Gameplay    │ │ Code      │ │ Mobile & perf │
+            │ reviewer    │ │ reviewer  │ │ reviewer      │
+            └──────┬──────┘ └─────┬─────┘ └───────┬───────┘
+                   └──────────────┼───────────────┘
+                                  ▼
+                           ┌─────────────┐   fail: reasons ──▶ Builder
+                           │ Synthesizer │──▶ Gate
+                           └─────────────┘   pass: status file + Dai tries it
+```
+
+- **Planner** (`.claude/agents/planner.md`): turns the request into a short plan of graph nodes to add/change.
+- **Builder** (`builder.md`): makes the change in `game/` (and config), runs the headless check and smoke test.
+- **Reviewers** (`gameplay-reviewer.md`, `code-reviewer.md`, `mobile-reviewer.md`): read-only, each from one angle.
+- **Synthesizer + Gate** (`gate.md`): merges the reviews, decides pass/fail, writes the status file.
+
+Measure per feature: time to pass, number of Gate fails, and what failed (so the graph can improve).

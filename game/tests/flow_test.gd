@@ -6,6 +6,7 @@ extends Node
 ## Run: godot --path . res://game/tests/flow_test.tscn ++ --shots=/some/folder
 
 const T = preload("res://game/tuning.gd")
+const Boss = preload("res://game/boss.gd")
 
 var main: Node
 var out := ProjectSettings.globalize_path("user://shots/")  # or pass ++ --shots=/some/folder
@@ -233,6 +234,8 @@ func _ready() -> void:
 		"  first %s from %.0f deg, alone %s" % [intro.get("kind", "none"), intro_ang, alone])
 	await animals(g)
 	await more(g)
+	await round_a(g)
+	await round_b(g)
 	# The rest of the run (pause, game over, continue) is the template flow: keep the sky quiet for it
 	g.auto_spawn = false
 	g.clear_threats()
@@ -703,6 +706,642 @@ func more(g: Node) -> void:
 	g.clear_threats()
 	g.hp = 3
 	g.frozen = 0.0
+
+
+## Round A (D-124): paper planes, boomerangs, bowling balls, coconut monkeys, water balloons, bees, lightning, pies.
+func round_a(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	var view: Rect2 = g.get_viewport().get_visible_rect()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	var w0: int = g.wave
+	g.wave = 14
+	var len14: float = g.wave_length()
+	g.wave = 15
+	var len15: float = g.wave_length()
+	g.wave = w0
+	print("PASS wave-length" if len14 == 20.0 and len15 == 15.0 else "FAIL wave-length",
+		"  wave 14: %.0f s, wave 15: %.0f s" % [len14, len15])
+	# Paper plane: follow it in; it swerves late (~25 deg) and must still be blocked
+	var b0: int = g.blocked
+	var plane: Dictionary = g.spawn("plane", deg_to_rad(-110.0))
+	await follow(g, plane, 10.0)
+	var swerve := rad_to_deg(absf(angle_difference(plane["phi0"], plane.get("block_ang", plane["phi0"]))))
+	var plane_ok: bool = g.blocked - b0 == 1 and g.hp == 3 and plane["swerve_at"] >= 0.0 and swerve >= 18.0
+	print("PASS plane-block" if plane_ok else "FAIL plane-block",
+		"  blocks %d, came in %.0f deg round from where it set off (swerve %d deg + wobble)"
+		% [g.blocked - b0, swerve, roundi(rad_to_deg(T.PLANE_SWERVE))])
+	# Boomerang: follow it in and block it; it zips back out and comes in again from the OTHER wall; block that too
+	g.clear_threats()
+	var b1: int = g.blocked
+	var boom: Dictionary = g.spawn("boomerang", deg_to_rad(-160.0))
+	var first_x: float = boom["pos"].x - c.x
+	var blocked_at := -1.0
+	var back_x := 0.0
+	var gap := 0.0
+	var waited := 0.0
+	while g.threats.has(boom) and waited < 10.0:
+		if boom["act"] != "back" and boom["state"] == "in":
+			g.aim_at(boom["pos"])
+		if boom["act"] == "back" and blocked_at < 0.0:
+			blocked_at = waited
+		if boom["act"] == "return" and back_x == 0.0:
+			back_x = boom["pos"].x - c.x
+			gap = waited - blocked_at
+		if boom["state"] == "out":
+			break
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var first_blocked: bool = blocked_at >= 0.0
+	print("PASS boomerang-block" if first_blocked and g.hp == 3 else "FAIL boomerang-block",
+		"  first throw blocked: %s" % first_blocked)
+	var ret_ok: bool = first_blocked and g.blocked - b1 == 2 and signf(back_x) == -signf(first_x) and g.hp == 3 \
+		and gap >= 0.9
+	print("PASS boomerang-returns" if ret_ok else "FAIL boomerang-returns",
+		"  blocks %d, thrown from x %+.0f, came back from x %+.0f, %.2f s after the first block"
+		% [g.blocked - b1, first_x, back_x, gap])
+	# Bowling ball: follow it (touch-like aim); a block is worth 2. (Streak 0: no bonus in the sum.)
+	g.clear_threats()
+	g.streak = 0
+	var s2: int = g.score
+	var b2: int = g.blocked
+	var bowl: Dictionary = g.spawn("bowl", deg_to_rad(-170.0))
+	var shot_rumble := false
+	waited = 0.0
+	while bowl["state"] == "in" and waited < 6.0:
+		g.aim_at(bowl["pos"] + Vector2(0, -40))  # at it (from above its middle, so the aim never dips)
+		if not shot_rumble and bowl["act"] == "rumble" and bowl["act_t"] > 0.15:
+			await shot("6r_bowl_rumble")
+			shot_rumble = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var bowl_ok: bool = g.blocked - b2 == 1 and g.score - s2 == 2 and g.hp == 3
+	print("PASS bowling-block" if bowl_ok else "FAIL bowling-block", "  blocks %d, score +%d, crossed at %.0f deg"
+		% [g.blocked - b2, g.score - s2, rad_to_deg(bowl.get("block_ang", NAN))])
+	while g.threats.has(bowl):
+		await wait(0.05)
+	# Bowling ball, keyboard: shield straight up, hold the arrow key toward it (keys stop at the spawn band)
+	g.aim_at(c + Vector2(0, -300))
+	var b3: int = g.blocked
+	var bowl2: Dictionary = g.spawn("bowl", deg_to_rad(-10.0))
+	var key := InputEventKey.new()
+	key.physical_keycode = KEY_RIGHT
+	key.keycode = KEY_RIGHT
+	key.pressed = true
+	Input.parse_input_event(key)
+	waited = 0.0
+	while bowl2["state"] == "in" and waited < 6.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var lift := key.duplicate() as InputEventKey
+	lift.pressed = false
+	Input.parse_input_event(lift)
+	var kb_ok: bool = g.blocked - b3 == 1 and g.hp == 3
+	print("PASS bowling-block-keyboard" if kb_ok else "FAIL bowling-block-keyboard",
+		"  blocks %d, crossed at %.0f deg, shield at %.0f" % [g.blocked - b3, rad_to_deg(bowl2.get("block_ang", NAN)),
+		rad_to_deg(g.aim)])
+	while g.threats.has(bowl2):
+		await wait(0.05)
+	# ...and from the left, holding Left
+	g.aim_at(c + Vector2(0, -300))
+	var b3l: int = g.blocked
+	var bowl3: Dictionary = g.spawn("bowl", deg_to_rad(-170.0))
+	var keyl := InputEventKey.new()
+	keyl.physical_keycode = KEY_LEFT
+	keyl.keycode = KEY_LEFT
+	keyl.pressed = true
+	Input.parse_input_event(keyl)
+	waited = 0.0
+	while bowl3["state"] == "in" and waited < 6.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var liftl := keyl.duplicate() as InputEventKey
+	liftl.pressed = false
+	Input.parse_input_event(liftl)
+	print("PASS bowling-block-keyboard-left" if g.blocked - b3l == 1 and g.hp == 3 else "FAIL bowling-block-keyboard-left",
+		"  blocks %d, crossed at %.0f deg" % [g.blocked - b3l, rad_to_deg(bowl3.get("block_ang", NAN))])
+	while g.threats.has(bowl3):
+		await wait(0.05)
+	# Bowling ball, touch: a finger down on the ball, then real InputEventScreenDrag events following it in
+	g.aim_at(c + Vector2(0, -300))
+	var b3t: int = g.blocked
+	var bowl4: Dictionary = g.spawn("bowl", deg_to_rad(-10.0))
+	touch(bowl4["pos"], true)
+	waited = 0.0
+	while bowl4["state"] == "in" and waited < 6.0:
+		drag(bowl4["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	touch(bowl4["pos"], false)
+	print("PASS bowling-block-touch" if g.blocked - b3t == 1 and g.hp == 3 else "FAIL bowling-block-touch",
+		"  blocks %d, crossed at %.0f deg, shield at %.0f" % [g.blocked - b3t, rad_to_deg(bowl4.get("block_ang", NAN)),
+		rad_to_deg(g.aim)])
+	while g.threats.has(bowl4):
+		await wait(0.05)
+	# Coconut monkey: follow the first coconut in, then hold: both blocked, crossing within 10 deg, each cracks
+	g.clear_threats()
+	g.aim_at(c + Vector2(0, -300))
+	var b4: int = g.blocked
+	g.spawn("monkey", deg_to_rad(-145.0))
+	var first: Dictionary = {}
+	var nuts: Array[Dictionary] = []  # kept: a cracked coconut leaves play the frame it's blocked
+	var angs: Array[float] = []
+	var shells := 0
+	var shot_monkey := false
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		var n := 0
+		for t: Dictionary in g.threats:
+			if t["kind"] == "coconut" and not nuts.has(t):
+				nuts.append(t)
+				if first.is_empty():
+					first = t
+			if t["kind"] == "shell":
+				n += 1
+			if t["kind"] == "monkey" and not shot_monkey and t["act"] == "pop" and t["act_t"] > 0.35:
+				await shot("6r_monkey")
+				shot_monkey = true
+		shells = maxi(shells, n)
+		if not first.is_empty() and first["state"] == "in" and not first.has("block_ang"):
+			g.aim_at(first["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	for nut in nuts:
+		if nut.has("block_ang"):
+			angs.append(nut["block_ang"])
+	var coco_ok: bool = g.blocked - b4 == 2 and shells >= 2 and g.hp == 3 and fan_spread2(angs) <= 10.0
+	print("PASS coconut-block" if coco_ok else "FAIL coconut-block",
+		"  blocks %d, crossed within %.1f deg, shells %d" % [g.blocked - b4, fan_spread2(angs), shells])
+	# Water balloon: follow it; blocked it bursts into 3 droplets
+	g.clear_threats()
+	var b5: int = g.blocked
+	var bal: Dictionary = g.spawn("balloon", deg_to_rad(-60.0))
+	var drops := 0
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		if bal["state"] == "in" and g.threats.has(bal):
+			g.aim_at(bal["pos"])
+		var n := 0
+		for t: Dictionary in g.threats:
+			n += 1 if t["kind"] == "drop" else 0
+		drops = maxi(drops, n)
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	print("PASS balloon-block" if g.blocked - b5 == 1 and drops >= 3 and g.hp == 3 else "FAIL balloon-block",
+		"  blocks %d, droplets %d" % [g.blocked - b5, drops])
+	# Bees: keep the shield on the swarm: every bee blocked (1 each), nobody stung
+	g.clear_threats()
+	var b6: int = g.blocked
+	var sw: Dictionary = g.spawn("swarm", deg_to_rad(-100.0))
+	var shot_bees := false
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 12.0:
+		g.aim_at(sw["pos"])
+		if not shot_bees and sw["pos"].distance_to(c) < 420.0:
+			await shot("6r_bees")
+			shot_bees = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	print("PASS bees-block" if g.blocked - b6 == T.BEE_COUNT and g.hp == 3 else "FAIL bees-block",
+		"  blocks %d of %d, hp %d" % [g.blocked - b6, T.BEE_COUNT, g.hp])
+	# Bees, shield away: the swarm stings once for 1 HP, however many bees get there (blinking is kept off, so a
+	# per-bee sting would show), and the rest buzz off
+	g.clear_threats()
+	g.aim_at(c + Vector2(300, 0))
+	g.hp = 3
+	var sw2: Dictionary = g.spawn("swarm", deg_to_rad(-120.0))
+	waited = 0.0
+	while not g.threats.is_empty() and waited < 12.0:
+		g.invuln = 0.0
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	g.soldier.body.visible = true
+	var stung: bool = sw2["flock"]["stung"]
+	var bees_ok: bool = g.hp == 2 and stung and g.threats.is_empty()
+	print("PASS bees-one-hp" if bees_ok else "FAIL bees-one-hp", "  hp %d, stung %s, all buzzed off %s"
+		% [g.hp, stung, g.threats.is_empty()])
+	await wait(1.1)
+	# Lightning: shield on the cloud's spot; when it strikes, the bolt splits off the shield for 2 points
+	g.clear_threats()
+	g.hp = 3
+	g.streak = 0
+	var s7: int = g.score
+	var cloud: Dictionary = g.spawn("cloud", deg_to_rad(-70.0))
+	g.aim_at(cloud["emitter"])
+	var shot_cloud := false
+	var shot_bolt := false
+	waited = 0.0
+	while g.threats.has(cloud) and waited < 8.0:
+		if not shot_cloud and cloud["act"] == "tele" and cloud["act_t"] > 0.5:
+			await shot("6r_cloud")
+			shot_cloud = true
+		if not shot_bolt and cloud["act"] == "bolt":
+			await shot("6r_bolt")
+			shot_bolt = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	print("PASS lightning-block" if g.score - s7 == 2 and cloud.get("blocked", false) and g.hp == 3
+		else "FAIL lightning-block", "  score +%d, blocked %s" % [g.score - s7, cloud.get("blocked", false)])
+	# Custard pie, blocked: 1 point, cream on the shield for a moment, nothing on the screen
+	g.clear_threats()
+	var b8: int = g.blocked
+	var pie: Dictionary = g.spawn("pie", deg_to_rad(-150.0))
+	var creamed := false
+	waited = 0.0
+	while g.threats.has(pie) and waited < 6.0:
+		g.aim_at(pie["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+		creamed = creamed or g.cream > 0.0
+	print("PASS pie-block" if g.blocked - b8 == 1 and creamed and g.splat == 0.0 else "FAIL pie-block",
+		"  blocks %d, cream on the shield %s, splat %.2f" % [g.blocked - b8, creamed, g.splat])
+	# Custard pie in the face: no HP, a cream splat on the screen, the streak broken; gone after 2 s
+	g.clear_threats()
+	g.aim_at(c + Vector2(-300, 0))
+	g.streak = 3
+	var pie2: Dictionary = g.spawn("pie", deg_to_rad(-30.0))
+	waited = 0.0
+	while g.splat <= 0.0 and waited < 6.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var splat_at := Time.get_ticks_msec()
+	var splat0: float = g.splat
+	var splat_ok: bool = g.hp == 3 and g.running and g.streak == 0 and splat0 > T.PIE_SPLAT - 0.1
+	await wait(0.3)
+	await shot("6r_pie_splat")
+	waited = 0.0
+	while g.splat > 0.0 and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var lasted := (Time.get_ticks_msec() - splat_at) / 1000.0
+	var splat_bottom: float = g._splat_at.y + 204.0  # SPLAT_SHAPE's lowest drip, drawn 3x
+	var ring_top: float = c.y - T.SHIELD_RADIUS
+	splat_ok = splat_ok and lasted >= 1.8 and lasted <= 2.8 and splat_bottom <= ring_top - T.PIE_SPLAT_CLEAR
+	print("PASS pie-splat" if splat_ok else "FAIL pie-splat",
+		"  hp %d, streak %d, splat %.2f s, gone after %.2f s, its bottom %.0f px above the ring"
+		% [g.hp, g.streak, splat0, lasted, ring_top - splat_bottom])
+	# The monkey and the cloud never sit up under the notch or the HUD
+	g.clear_threats()
+	var hud_line: float = view.position.y + g._safe_top + 120.0
+	var mk: Dictionary = g.spawn("monkey", -PI / 2.0)
+	var cl: Dictionary = g.spawn("cloud", -PI / 2.0)
+	# What's checked is the top of what's drawn: the monkey's raised coconut, the cloud's top puffs
+	var mk_top: float = mk["emitter"].y - T.MONKEY_REACH
+	var cl_top: float = cl["emitter"].y - T.CLOUD_REACH
+	var low_ok: bool = mk_top >= hud_line and cl_top >= hud_line and cl["pos"].y - T.CLOUD_REACH >= hud_line
+	print("PASS emitter-below-hud (monkey, cloud)" if low_ok else "FAIL emitter-below-hud (monkey, cloud)",
+		"  drawn tops: monkey's coconut y %.0f, cloud y %.0f, must be >= %.0f" % [mk_top, cl_top, hud_line])
+	g.clear_threats()
+	# Gallery: all eight in the air at once
+	g.hp = 3
+	g.invuln = 0.0
+	g.aim_at(c + Vector2(0, -300))
+	g.spawn("cloud", deg_to_rad(-75.0))
+	g.spawn("bowl", deg_to_rad(-170.0))
+	g.spawn("plane", deg_to_rad(-120.0))
+	g.spawn("swarm", deg_to_rad(-60.0))
+	await wait(0.15)
+	g.spawn("boomerang", deg_to_rad(-20.0))
+	g.spawn("monkey", deg_to_rad(-150.0))
+	await wait(0.2)
+	g.spawn("balloon", deg_to_rad(-95.0))
+	g.spawn("pie", deg_to_rad(-160.0))
+	await wait(0.45)
+	await shot("6r_round_a")
+	var kinds := {}
+	for t: Dictionary in g.threats:
+		kinds[t["kind"]] = kinds.get(t["kind"], 0) + 1
+	print("round A on screen: ", kinds)
+	g.clear_threats()
+	g.hp = 3
+	g.splat = 0.0
+	g.cream = 0.0
+
+
+## Round B: boss fights (D-125) and power-ups (D-126).
+func round_b(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	# The boss comes when wave 5's clock runs out, instead of wave 6 (unlock waves don't move)
+	g.wave = 5
+	g.fights = 0
+	g._break_left = 0.0
+	g._intro = ""
+	g._intro_alone = false
+	g._wave_time = g.wave_length() - 0.05
+	g.auto_spawn = true
+	await wait(0.3)
+	var appeared: bool = g.boss.active and g.boss.kind == "heli" and g.wave == 5 and g.boss.fight == 1
+	print("PASS boss-appears" if appeared else "FAIL boss-appears",
+		"  active %s, %s, fight %d, hp %.0f, still wave %d"
+		% [g.boss.active, g.boss.kind, g.boss.fight, g.boss.max_hp, g.wave])
+	# Held still, straight up, the shield can't win it: side shots come in 50-70 deg off overhead and hit him
+	g.aim_at(c + Vector2(0, -300))
+	var waited := 0.0
+	while g.hp == 3 and waited < 14.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var idle_hurt: bool = g.hp < 3
+	print("PASS boss-not-idle" if idle_hurt else "FAIL boss-not-idle",
+		"  shield held straight up: hit after %.1f s (boss hp %.1f of %.1f)" % [waited, g.boss.hp, g.boss.max_hp])
+	await wait(1.1)
+	# A full fight, played by a simple scripted player (a laser about to fire first, else the nearest shot): the
+	# deflects bend into the boss and damage it; it lasts BOSS_FIGHT_TIME-ish; beaten: +50 x fight 1, "BOSS DOWN!",
+	# its shots in the air go puff, a reward parachute drops, then wave 6
+	g.clear_threats()
+	g.hp = 3
+	g.fights = 0
+	g.start_boss()
+	var full: float = g.boss.max_hp
+	var first_dmg := -1.0
+	var before: int = g.score
+	waited = 0.0
+	while g.boss.act != "explode" and g.boss.active and waited < 45.0:
+		boss_bot(g)
+		g.hp = 3
+		before = g.score
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+		if first_dmg < 0.0 and g.boss.hp < full:
+			first_dmg = waited
+			await wait(0.05)
+			await shot("6s_boss_heli")
+	var heli_len := waited
+	var jump: int = g.score - before
+	var banner: String = g._banner.get("text", "")
+	var boss_left := 0
+	for t: Dictionary in g.threats:
+		if t.get("boss", false) and t["state"] == "in" and not t.get("dead", false):
+			boss_left += 1
+	await wait(0.35)
+	await shot("6s_boss_boom")  # falling apart: bolts, nuts and smoke
+	var reward := ""
+	for t: Dictionary in g.threats:
+		if t["kind"] == "crate":
+			reward = t.get("power", "crate")
+	print("PASS boss-damaged-by-deflect" if first_dmg >= 0.0 else "FAIL boss-damaged-by-deflect",
+		"  first damage %.1f s into the fight, hp %.1f to start" % [first_dmg, full])
+	waited = 0.0
+	while g.boss.active and waited < 4.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	g.auto_spawn = false
+	var down_ok: bool = g.boss_bonus == T.BOSS_BONUS and jump >= T.BOSS_BONUS and banner == "BOSS DOWN!" \
+		and not g.boss.active and g.wave == 6 and boss_left == 0 and reward != ""
+	print("PASS boss-defeated" if down_ok else "FAIL boss-defeated",
+		"  bonus %d (score +%d that moment), banner %s, its shots left in the air %d, reward %s, then wave %d"
+		% [g.boss_bonus, jump, banner, boss_left, reward, g.wave])
+	g.clear_threats()
+	await wait(0.5)
+	g.clear_threats()
+	# The second fight (the robot crab), played the same way: both fights must last 12-20 s
+	g.wave = 10
+	g.fights = 1
+	g.start_boss()
+	var crab_ok: bool = g.boss.kind == "crab"
+	var shot_crab := false
+	var side_rockets: Array[Dictionary] = []  # kept, to time their last stretch after they've gone
+	waited = 0.0
+	while g.boss.act != "explode" and g.boss.active and waited < 45.0:
+		boss_bot(g)
+		g.hp = 3
+		for t: Dictionary in g.threats:
+			if t["kind"] == "rocket" and t.has("turned_at") and not side_rockets.has(t):
+				side_rockets.append(t)
+		if not shot_crab and g.boss.act == "fight" and g.boss.act_t > 1.2:
+			await shot("6t_boss_crab")
+			shot_crab = true
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var crab_len := waited
+	var len_ok: bool = crab_ok and heli_len >= 12.0 and heli_len <= 20.0 and crab_len >= 12.0 and crab_len <= 20.0
+	print("PASS boss-fight-length" if len_ok else "FAIL boss-fight-length",
+		"  played through: helicopter %.1f s, crab %.1f s (want 12-20)" % [heli_len, crab_len])
+	# A side rocket's last stretch (from its turn to the ring) takes at least BOSS_FINAL_MIN; and in every boss
+	# pattern the attack after a homing missile isn't a side shot (they'd land together, from opposite sides)
+	var stretch := 99.0
+	for r: Dictionary in side_rockets:
+		if r.has("block_t"):
+			stretch = minf(stretch, float(r["block_t"]) - float(r["turned_at"]))
+	var spacing_ok := true
+	for pat: Array in [Boss.HELI_GENTLE, Boss.HELI, Boss.CRAB, Boss.CRAB_LATE]:
+		for i in pat.size():
+			if pat[i] == "homing" and (pat[(i + 1) % pat.size()] as String).begins_with("side_"):
+				spacing_ok = false
+	print("PASS boss-side-timing" if side_rockets.size() > 0 and stretch >= T.BOSS_FINAL_MIN and spacing_ok
+		else "FAIL boss-side-timing", "  %d side rockets, shortest last stretch %.2f s (>= %.1f), homing spacing %s"
+		% [side_rockets.size(), stretch, T.BOSS_FINAL_MIN, spacing_ok])
+	while g.boss.active:
+		await wait(0.05)
+	g.clear_threats()
+	await wait(0.3)
+	g.clear_threats()
+	# Out of time, the crab scuttles away: "IT GOT AWAY!", no bonus, no penalty, on to the next wave
+	g.wave = 10
+	g.fights = 1
+	g.start_boss()
+	waited = 0.0
+	while g.boss.act != "fight" and waited < 4.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var bonus_was: int = g.boss_bonus
+	var score_was: int = g.score
+	var hp_left: float = g.boss.hp
+	g.aim_at(c + Vector2(0, -300))
+	g.boss.time_left = 0.2
+	var got_away := ""
+	waited = 0.0
+	while g.boss.active and waited < 6.0:
+		g.hp = 3
+		if got_away == "" and g.boss.act == "leave":
+			got_away = g._banner.get("text", "")
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var left_ok: bool = not g.boss.active and g.boss_bonus == bonus_was and g.wave == 11 \
+		and g.score - score_was < T.BOSS_BONUS and g.boss.hp == hp_left and got_away == "IT GOT AWAY!"
+	print("PASS boss-timeout-leaves" if left_ok else "FAIL boss-timeout-leaves",
+		"  crab with %.1f hp left gone after %.1f s, banner %s, bonus unchanged %s, wave %d"
+		% [g.boss.hp, waited, got_away, g.boss_bonus == bonus_was, g.wave])
+	g.clear_threats()
+	g.hp = 3
+	await wait(0.3)
+	g.clear_threats()
+	# CONTINUE in the middle of a fight: the fight resumes (its grace runs out), and once it's won a crate drops
+	# (he's hurt). Waves on, as in a real game
+	g.wave = 5
+	g.fights = 0
+	g.auto_spawn = true
+	g.start_boss()
+	waited = 0.0
+	while not (g.boss.act == "fight" and g.boss.act_t > 1.0) and waited < 5.0:
+		boss_bot(g)
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	g.hp = 1
+	g.take_hit()
+	await wait(1.6)
+	main._on_continue()
+	var resumed: bool = g.running and g.boss.active and g.hp == 1
+	waited = 0.0
+	while g.boss.act != "explode" and g.boss.active and waited < 45.0:
+		boss_bot(g)
+		g.hp = 2  # hurt, so the reward is a crate
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var grace_over: bool = g._break_left <= 0.0
+	await wait(0.2)
+	var crate := false
+	for t: Dictionary in g.threats:
+		crate = crate or (t["kind"] == "crate" and not t.has("power"))
+	print("PASS boss-continue-crate" if resumed and crate and grace_over else "FAIL boss-continue-crate",
+		"  resumed %s, the grace ran out in the fight %s, a crate after the win %s" % [resumed, grace_over, crate])
+	while g.boss.active:
+		await wait(0.05)
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	await wait(0.3)
+	g.clear_threats()
+	# Power-ups (not the teaching kind): blocked, one bursts like a crate: no power, not a block, no HP lost
+	Save.put("game", "power_seen_gold", true)
+	Save.put("game", "power_seen_slow", true)
+	g.power.clear()
+	g.aim_at(c + Vector2(0, -300))
+	var b0: int = g.blocked
+	var drop: Dictionary = g.spawn("gold", -PI / 2.0, 420.0)
+	waited = 0.0
+	while g.threats.has(drop) and waited < 8.0:
+		await wait(0.05)
+		waited += 0.05
+	print("PASS powerup-burst-when-blocked" if g.power.gold == 0.0 and g.blocked == b0 and g.hp == 3
+		and not g.threats.has(drop) else "FAIL powerup-burst-when-blocked", "  gold %.1f, blocks +%d"
+		% [g.power.gold, g.blocked - b0])
+	# Golden shield: let one through (shield flat left), then a missile 58 deg off the shield's middle (outside the
+	# normal 48 deg cover, inside the golden 72) is blocked with the shield held straight up
+	g.aim_at(c + Vector2(-300, 0))
+	g.spawn("gold", -PI / 2.0, 420.0)
+	waited = 0.0
+	while g.power.gold <= 0.0 and waited < 8.0:
+		await wait(0.05)
+		waited += 0.05
+	var got_gold: bool = g.power.gold > 0.0
+	g.clear_threats()
+	g.aim_at(c + Vector2(0, -300))
+	var off := T.SHIELD_HALF_ARC + T.BLOCK_GRACE + deg_to_rad(10.0)
+	var b1: int = g.blocked
+	var mis: Dictionary = g.spawn("missile", -PI / 2.0 + off, 450.0)
+	waited = 0.0
+	while mis["state"] == "in" and g.threats.has(mis) and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var gold_cover := rad_to_deg(T.SHIELD_HALF_ARC * T.GOLD_ARC + T.BLOCK_GRACE)
+	print("PASS powerup-gold" if got_gold and g.blocked == b1 + 1 and g.hp == 3 else "FAIL powerup-gold",
+		"  collected %s; a missile %.0f deg off the middle blocked %s (normal cover %.0f, golden %.0f)"
+		% [got_gold, rad_to_deg(off), g.blocked == b1 + 1, rad_to_deg(T.SHIELD_HALF_ARC + T.BLOCK_GRACE), gold_cover])
+	# Slow motion: let one through; threats then run at half speed for 5 s, then at full speed again
+	g.power.clear()
+	g.clear_threats()
+	g.aim_at(c + Vector2(-300, 0))
+	g.spawn("slow", -PI / 2.0, 420.0)
+	waited = 0.0
+	while g.power.slow <= 0.0 and waited < 8.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var slow_at := Time.get_ticks_msec()
+	g.clear_threats()
+	var v_slow: float = await missile_speed(g)
+	await wait(0.2)
+	await shot("6u_slowmo")
+	waited = 0.0
+	while g.power.slow > 0.0 and waited < 8.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var lasted := (Time.get_ticks_msec() - slow_at) / 1000.0
+	var v_norm: float = await missile_speed(g)
+	var ratio := v_slow / maxf(v_norm, 1.0)
+	print("PASS powerup-slowmo" if absf(ratio - T.SLOW_SCALE) < 0.08 and lasted >= 4.7 and lasted <= 5.9
+		else "FAIL powerup-slowmo", "  missile %.0f px/s slowed, %.0f px/s after (x%.2f); lasted %.2f s"
+		% [v_slow, v_norm, ratio, lasted])
+	# The first of each kind on a device teaches: it passes through the shield (held straight up) and is collected
+	Save.put("game", "power_seen_slow", false)
+	g.power.clear()
+	g.clear_threats()
+	g.aim_at(c + Vector2(0, -300))
+	var teach: Dictionary = g.spawn("slow", -PI / 2.0, 420.0)
+	waited = 0.0
+	while g.threats.has(teach) and waited < 8.0:
+		await wait(0.05)
+		waited += 0.05
+	print("PASS powerup-teach" if g.power.slow > 0.0 and teach["shimmer"] >= 0.0
+		and Save.get_val("game", "power_seen_slow", false) else "FAIL powerup-teach",
+		"  shimmered through %s, collected %s" % [teach["shimmer"] >= 0.0, g.power.slow > 0.0])
+	# Gallery: both power-ups running (gold shield, blue slow-motion tint, both timers on the HUD row) and a drop
+	# of each kind falling
+	g.power.clear()
+	g.clear_threats()
+	g.power.activate("gold")
+	g.power.activate("slow")
+	g.aim_at(c + Vector2(0, -300))
+	g.spawn("gold", deg_to_rad(-112.0), 560.0)
+	g.spawn("slow", deg_to_rad(-70.0), 700.0)
+	g.spawn("missile", deg_to_rad(-140.0), 520.0)
+	await wait(0.4)
+	await shot("6u_powerups")
+	g.power.clear()
+	g.clear_threats()
+	g.hp = 3
+
+
+## One frame of a scripted boss-fight player: a laser about to fire comes first, otherwise the nearest shot coming in.
+func boss_bot(g: Node) -> void:
+	for t: Dictionary in g.threats:
+		if t["kind"] == "laser" and t["state"] == "in" and float(t["tele"]) - float(t["age"]) < 0.35:
+			g.aim_at(t["emitter"])
+			return
+	var best: Dictionary = {}
+	var c: Vector2 = g.shield_center()
+	for t: Dictionary in g.threats:
+		if t["state"] != "in" or t["kind"] == "crate" or t["kind"] == "laser" or t["kind"] == "burst":
+			continue
+		if best.is_empty() or t["pos"].distance_to(c) < best["pos"].distance_to(c):
+			best = t
+	if not best.is_empty():
+		g.aim_at(best["pos"])
+
+
+## The nearest still-incoming threat (any kind but a friendly drop), or {} if none
+func nearest_in(g: Node) -> Dictionary:
+	var best: Dictionary = {}
+	var c: Vector2 = g.shield_center()
+	for t: Dictionary in g.threats:
+		if t["state"] == "in" and t["kind"] != "crate" \
+				and (best.is_empty() or t["pos"].distance_to(c) < best["pos"].distance_to(c)):
+			best = t
+	return best
+
+
+## A missile's speed right now, in px per (unslowed) game second: launched far off, watched for 0.3 s, removed.
+func missile_speed(g: Node) -> float:
+	var m: Dictionary = g.spawn("missile", deg_to_rad(-60.0), 800.0)
+	var p0: Vector2 = m["pos"]
+	var secs: float = await game_wait(0.3)
+	var v: float = p0.distance_to(m["pos"]) / secs
+	g.threats.erase(m)
+	return v
+
+
+## How far apart (degrees) a set of blocks were on the shield ring (any count)
+func fan_spread2(angs: Array[float]) -> float:
+	var out := 0.0
+	for a in angs:
+		for b in angs:
+			out = maxf(out, rad_to_deg(absf(angle_difference(a, b))))
+	return out if angs.size() >= 2 else 999.0
 
 
 ## Swing the shield by finger from flat left to flat right (a touch down by the ground at the right edge) and see how

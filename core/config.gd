@@ -49,6 +49,15 @@ const COLORS := {
 	"rock": Color("7c7c7c"),  # falling rocks (lit with "missile", shaded darker)
 	"ball": Color("000000"),  # the cannon's iron ball and barrel...
 	"ball_edge": Color("7c7c7c"),  # ...outlined in grey so they show against the night sky
+	"bowl": Color("0000bc"),  # the bowling ball, dark blue...
+	"bowl_edge": Color("6888fc"),  # ...with a light blue rim so it shows at night
+	"monkey": Color("e45c10"),  # the coconut monkey's fur
+	"cream": Color("fce0a8"),  # the monkey's face, custard pie cream
+	"coconut": Color("503000"),
+	"balloon": Color("f878f8"),  # water balloons come in pink...
+	"balloon2": Color("6888fc"),  # ...and blue
+	"cloud": Color("7c7c7c"),  # the storm cloud
+	"bolt": Color("f8d878"),  # its lightning, pale yellow round a white core
 }
 const FONT_HEADING := "res://assets/fonts/titan-one.woff2"  # big titles ("" or missing file = Godot's default font)
 const FONT_BODY := "res://assets/fonts/lilita-one.woff2"  # everything else
@@ -64,7 +73,7 @@ const PRELOAD: Array[String] = []  # big resources to load behind the progress b
 const TAP_TO_START_ON_WEB := true  # browsers only allow sound after a tap, so the web build waits for one
 
 # ---------------------------------------------------------------- texts
-const HOW_TO_PLAY := "Touch and drag: the shield turns to face your finger.\n\nKeyboard: arrow keys turn it, Up points it straight up (WASD works too).\n\nBlock missiles, rockets, lasers and Tesla bolts. A clean block sends them back and scores.\n\nLet supply crates through: they heal you.\n\nSnowballs don't hurt, but freeze your shield.\n\nThree hits and the soldier is down."
+const HOW_TO_PLAY := "Touch and drag: the shield turns to face your finger.\n\nKeyboard: arrow keys turn it, Up points it straight up (WASD works too).\n\nBlock missiles, rockets, lasers and Tesla bolts. A clean block sends them back and scores.\n\nLet supply crates through: they heal you.\n\nPower-ups: let them through too.\n\nSnowballs don't hurt, but freeze your shield.\n\nThree hits and the soldier is down."
 const CREDITS := "SHIELDBO\n\nMade by Level Unknown\n\nBuilt with Godot Engine\n\nFonts: Titan One and Lilita One (SIL Open Font License)"
 const PRIVACY_URL := ""  # e.g. "https://yourgame.com/privacy" (shown in Settings when set; Google Play needs one)
 const GAME_OVER_TITLE := "GAME OVER"

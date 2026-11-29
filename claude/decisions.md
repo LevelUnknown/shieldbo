@@ -234,3 +234,36 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
 - implements: G-THREATS
 - why: a gentle threat for variety: a hit costs no HP and never ends a run, but caps how fast the shield turns
   (4.75 rad/s for touch and keys) for 1.5 s and resets the streak. No freeze during the post-hit blink.
+
+### D-124 Eight more kinds at waves 15–22; 15 s waves from wave 15
+- status: active
+- decided_by: Dai (2026-11-30, "yes to all")
+- depends_on: D-121, D-116
+- implements: G-THREATS, G-PROGRESS
+- why: paper plane (late swerve), boomerang (comes back once from the other side), bowling ball (rolls in, hops),
+  coconut monkey (2 coconuts), water balloon (bursts into droplets), bee swarm (6 bees, 1 HP per swarm), lightning
+  cloud (telegraphed strike from above), custard pie. Shorter late waves so players reach them.
+
+### D-125 Boss fight after every 5th wave
+- status: active
+- decided_by: Dai (2026-11-30)
+- implements: G-BOSS (game/boss.gd)
+- why: a milestone every ~1.5 minutes. Helicopter (odd fights) and robot crab (even), cartoon faces, fall apart into
+  nuts and bolts. Deflected shots home to the boss; damage by kind; HP set from the boss's damage rate so every fight
+  lasts ~12–20 s; side shots make the player move (an idle shield loses). First fight is gentle (missiles only, 4 HP).
+  Beaten: +50 × fight number and a reward parachute. 45 s timeout: "IT GOT AWAY!", no penalty.
+
+### D-126 Power-ups: golden shield and slow motion
+- status: active
+- decided_by: Dai (2026-11-30)
+- implements: G-POWERUP (game/powerups.gd)
+- depends_on: D-115
+- why: drops in the crate's slot from wave 6 (crate when hurt, else a power-up): golden shield (1.6× arc, 8 s) or
+  slow motion (threats at 50 %, 5 s). Let them through to collect; the first of each kind teaches by passing through.
+
+### D-127 Custard pie blinds instead of hurts
+- status: active
+- depends_on: D-123
+- implements: G-THREATS
+- why: a comic threat: a hit costs no HP but splats cream on the screen for 2 s (max 65 % opacity, kept high so it
+  never hides a threat in time to matter) and resets the streak.

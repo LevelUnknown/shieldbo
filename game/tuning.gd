@@ -49,7 +49,9 @@ const LASER_BEAM_TIME := 0.15
 const THREAT_R := {"missile": 10.0, "rocket": 13.0, "tesla": 12.0, "laser": 0.0,
 	"grenade": 12.0, "burst": 0.0, "bullet": 6.0, "homing": 10.0, "crate": 14.0,
 	"arrows": 0.0, "arrow": 7.0, "dog": 26.0, "cat": 0.0, "shuriken": 10.0,
-	"cannon": 0.0, "ball": 18.0, "snowball": 11.0, "rockfall": 0.0, "rock": 16.0}  # "rock" = a big one
+	"cannon": 0.0, "ball": 18.0, "snowball": 11.0, "rockfall": 0.0, "rock": 16.0,  # "rock" = a big one
+	"plane": 12.0, "boomerang": 14.0, "bowl": 20.0, "monkey": 0.0, "coconut": 12.0, "balloon": 13.0, "swarm": 0.0,
+	"bee": 8.0, "cloud": 0.0, "pie": 15.0}
 
 # ---------------------------------------------------------------- the later threats (D-114)
 # Hostile speeds are wave-1 values: like the four above, they grow with the wave's speed multiplier.
@@ -181,6 +183,131 @@ const CHIP_SPEED := 320.0  # a cracked big rock's two harmless chips fly off thi
 const FIRE_ARROW_SPEED := 1.2  # 20% faster: the same arc, played quicker (like a higher wave)
 const FIRE_ARROW_POINTS := 2
 
+# ---------------------------------------------------------------- round A (D-124): eight more kinds, waves 15-22
+# Paper plane: slow, wobbling on a gentle sine, then one late swerve. It flies round the soldier in polar terms (its
+# distance shrinks steadily while its angle wobbles and swerves), so the swerve changes where it meets the ring.
+const PLANE_SPEED := 150.0
+const PLANE_WOBBLE := 4.0 * DEG  # the gentle sine: this far either side, seen from the soldier...
+const PLANE_WOBBLE_HZ := 0.8  # ...this often
+const PLANE_SWERVE := 25.0 * DEG  # the late swerve...
+const PLANE_SWERVE_AT := 0.6  # ...starts this long before it would reach the ring...
+const PLANE_SWERVE_TIME := 0.3  # ...and takes this long
+# Boomerang: thrown in from a side wall, swinging round toward overhead. Blocked, it spins back out and comes in again
+# once from the other wall; blocked again, it's gone.
+const BOOM_SPEED := 230.0  # px/s in toward him
+const BOOM_CURVE := 35.0 * DEG  # how far it swings round on the way in
+const BOOM_UP_MIN := 120.0  # it's thrown from at least this far above the shield centre
+const BOOM_BACK_SPEED := 800.0  # blocked: it zips back out this fast...
+const BOOM_RETURN := 1.0  # ...and comes in from the other wall this long after (once it's out of sight)
+const BOOM_SPIN := 14.0  # rad/s (drawing only)
+# Bowling ball: rolls in along the ground like the dog, stops just inside the edge rumbling (the warning), rolls on,
+# then hops so it meets the ring BOWL_CROSS above the horizon. The stop never shortens with the waves.
+const BOWL_SPEED := 240.0
+const BOWL_RUN_REF := 160.0  # its run on a 720-wide screen (wider screens run it faster, like the dog)
+const BOWL_STOP := 0.5  # rumbling just inside the edge: with the roll in, ~0.8 s of warning
+const BOWL_HOP_DIST := 250.0  # it hops from this far out
+const BOWL_GRAVITY := 1400.0  # in the hop, times the speed multiplier squared
+const BOWL_CROSS := 25.0 * DEG  # inside the keys' reach on both sides, like the dog
+const BOWL_POINTS := 2
+const BOWL_KNOCK_VX := 240.0  # blocked (or after hitting him) it thuds back in a hop...
+const BOWL_KNOCK_VY := 360.0
+const BOWL_AWAY_SPEED := 380.0  # ...lands and rolls away the way it came
+# Coconut monkey: pops up in a palm tuft at a side wall, lobs two coconuts, ducks away.
+const MONKEY_POP := 0.5  # popping up (the warning)...
+const MONKEY_GAP := 0.4  # ...then two coconuts this far apart...
+const MONKEY_DUCK := 0.4  # ...then it ducks back down
+const MONKEY_UP_MIN := 260.0  # its tuft is at least this far above the shield centre
+const MONKEY_INSET := 40.0  # its middle is this far inside the wall: in sight
+const MONKEY_SCALE := 1.4  # drawn this much bigger than its 8-px blocks, so it reads on a small phone
+const MONKEY_REACH := 80.0  # its raised coconut reaches this far above its middle...
+const MONKEY_TOP_PAD := 80.0  # ...so its middle sits this much below the HUD line: all of it clear of the HUD
+const COCONUT_VX := 280.0  # like an arrow volley: sideways speed sets the time in the air...
+const COCONUT_T_MIN := 1.0
+const COCONUT_T_MAX := 1.4
+const COCONUT_GRAVITY := 640.0
+const COCONUT_FAN := 0.05  # ...and the second hangs this much longer: they cross the ring within a few degrees
+# Water balloon: lobbed. Blocked it bursts into harmless droplets; unblocked it hits (and splashes him).
+const BALLOON_SPEED := 250.0  # distance / this = time in the air (capped like a snowball's)
+const BALLOON_T_MIN := 1.2
+const BALLOON_T_MAX := 2.0
+const BALLOON_GRAVITY := 420.0
+const DROP_SPEED := 260.0
+# Bee swarm: six bees flying as one, turning once halfway. Each bee blocked buzzes off (1 point); if any reach him,
+# the swarm costs 1 HP in all and the rest buzz off.
+const BEE_COUNT := 6
+const BEE_SPEED := 130.0
+const BEE_TURN := 30.0 * DEG  # halfway in the swarm turns, so it arrives from this far round from where it set off
+const BEE_BUZZ := 380.0  # a bee buzzing off
+# Lightning cloud: drifts in high above him, flashes (the warning, with a faint dashed preview of the bolt), strikes.
+const CLOUD_SPREAD := 30.0 * DEG  # it strikes from at most this far off straight overhead
+const CLOUD_TOP_PAD := 30.0  # its middle sits this far below the HUD line (its top puffs stay clear of the HUD)
+const CLOUD_HALF_W := 58.0  # and it stops at least this far inside the side edges: all of it in sight
+const CLOUD_REACH := 31.0  # its top puffs (and their outline) reach this far above its middle
+const CLOUD_DRIFT := 220.0  # px/s drifting in from a side
+const CLOUD_TELEGRAPH := 0.9  # fixed, like the gunner's glint
+const CLOUD_POINTS := 2
+const BOLT_TIME := 0.2  # the bolt shows this long...
+const CLOUD_FADE := 0.5  # ...then the cloud fades over this long
+# Custard pie: lobbed from the side walls. Unblocked it costs no HP, but the cream covers part of the screen and the
+# streak is broken (not while he's blinking after a hit, like snow); blocked, it splats on the shield.
+const PIE_SPEED := 260.0
+const PIE_T_MIN := 1.2
+const PIE_T_MAX := 1.9
+const PIE_GRAVITY := 520.0
+const PIE_UP_MIN := 120.0  # thrown from at least this far above the shield centre
+const PIE_SPLAT := 2.0  # the cream on the screen fades away over this long
+const PIE_SPLAT_ALPHA := 0.65  # at most this opaque: you can still make out what's behind it
+const PIE_SPLAT_Y_MIN := 0.20  # its middle lands 20-32% of the way down the screen...
+const PIE_SPLAT_Y_MAX := 0.32
+const PIE_SPLAT_CLEAR := 300.0  # ...and its bottom always at least this far above the top of the shield ring
+const PIE_CREAM := 0.5  # cream shows on the shield this long after a block
+
+# ---------------------------------------------------------------- boss fights (D-125): game/boss.gd
+# After every BOSS_EVERY-th wave (between it and the next, so unlock waves don't move) a boss comes in at the top:
+# odd fights a helicopter (missiles, machine-gun bursts), even fights a giant robot crab (claw rockets, eye lasers).
+const BOSS_EVERY := 5
+const BOSS_TIME := 45.0  # not beaten in this long, it leaves: no bonus, no penalty
+const BOSS_ENTER := 1.6  # flying in, no attacks yet (the "BOSS!" banner shows meanwhile)
+const BOSS_Y := 90.0  # it hovers this far below the HUD line...
+const BOSS_SWAY := 0.25  # ...swaying side to side this fraction of the screen width...
+const BOSS_SWAY_HZ := 0.1  # ...this often
+const BOSS_FIGHT_TIME := 16.0  # a fight lasts about this long if every shot is blocked: its HP is set from how much
+const BOSS_LEAD := 5.5  # damage its attacks can do per second, minus this lead before the first deflect can get back
+const BOSS_HP_MIN := 3
+# Damage a deflected shot does to the boss, so no attack is worth far more than another: a 5-bullet burst does 1
+# together, a rocket 2, a laser reflected straight back 3
+const BOSS_DAMAGE := {"missile": 1.0, "homing": 1.0, "tesla": 1.0, "bullet": 0.2, "rocket": 2.0, "grenade": 2.0}
+const BOSS_LASER_DAMAGE := 3.0
+# Some of its shots go out to a side first and come in from 50-70 deg off overhead, alternating left and right, so
+# holding the shield straight up can't win a fight: it has to move
+const BOSS_SIDE_MIN := 50.0 * DEG
+const BOSS_SIDE_MAX := 70.0 * DEG
+const BOSS_WAY_DIST := 400.0  # the turning point is this far from the shield centre (kept on screen)
+const BOSS_WAY_TURN := 45.0  # it starts curving in this far before the turning point (late and tight, so it really
+const BOSS_CURVE_RATE := 10.0  # comes in from out there) at this many rad/s, then flies straight at him
+const BOSS_FINAL_MIN := 0.5  # a side rocket's last stretch, from the turn to the ring, takes at least this long
+const BOSS_GAP_FIRST := 2.6  # seconds between its attacks in the first fight (missiles only: a gentle start)...
+const BOSS_GAP_STEP := 0.4  # ...this much less each fight after...
+const BOSS_GAP_MIN := 1.0  # ...down to this
+const BOSS_TWIN_FROM := 3  # from the third fight it fires from both guns at once (and the helicopter adds bursts)
+const BOSS_HIT_R := 70.0  # a deflected shot this close to its middle hits it
+const BOSS_HOME_TURN := 4.5  # rad/s: in a fight, deflected shots bend toward it this fast (forgiving)
+const BOSS_BONUS := 50  # points for beating it, times the fight number
+const BOSS_BOOM := 1.4  # the cartoon explosion: bolts and smoke, never fire on the soldier
+const BOSS_LEAVE := 1.5  # flying (or scuttling) away when time's up
+
+# ---------------------------------------------------------------- power-ups (D-126): game/powerups.gd
+# Parachute drops in the supply crate's slot: a crate while he's hurt, otherwise (from POWERUP_FROM_WAVE) a power-up.
+# Let one through to collect it; blocked, it bursts like a crate. The first of each kind teaches by passing through.
+const POWERUP_FROM_WAVE := 6
+const POWERUP_EVERY_MIN := 35.0  # seconds between drops while he's not hurt...
+const POWERUP_EVERY_MAX := 50.0
+const GOLD_TIME := 8.0  # golden shield: covers GOLD_ARC times as wide for this long
+const GOLD_ARC := 1.6
+const SLOW_TIME := 5.0  # slow motion: every threat and spawn runs at SLOW_SCALE for this long (he doesn't)
+const SLOW_SCALE := 0.5
+const POWER_WARN := 1.0  # the last second of either, it flickers, so it never ends by surprise
+
 # ---------------------------------------------------------------- the supply crate (D-115): a friend, don't block it
 const CRATE_FROM_WAVE := 3
 const CRATE_EVERY_MIN := 25.0  # seconds between crates, counted only while he's hurt and no crate is falling
@@ -195,6 +322,8 @@ const CRATE_COVER_TRIM := 4.0 * DEG  # a crate only bursts on the shield's face 
 
 # ---------------------------------------------------------------- waves
 const WAVE_LENGTH := 20.0
+const WAVE_LENGTH_LATE := 15.0  # from wave LATE_FROM on, waves are shorter (D-124): the roster is big, keep it moving
+const LATE_FROM := 15
 const WAVE_BREAK := 1.5
 const SPAWN_BASE := 1.3
 const SPAWN_DECAY := 0.88
@@ -204,15 +333,20 @@ const SPEED_CAP := 1.7
 const MAX_ALIVE_BASE := 2
 const MAX_ALIVE_CAP := 12
 const UNLOCK := {2: "rocket", 3: "laser", 4: "tesla", 5: "grenade", 6: "burst", 7: "homing",  # wave -> new threat
-	8: "arrows", 9: "dog", 10: "cat", 11: "cannon", 12: "snow", 13: "rockfall", 14: "fire_arrows"}
+	8: "arrows", 9: "dog", 10: "cat", 11: "cannon", 12: "snow", 13: "rockfall", 14: "fire_arrows",
+	15: "plane", 16: "boomerang", 17: "bowl", 18: "monkey", 19: "balloon", 20: "swarm", 21: "cloud", 22: "pie"}
 const UNLOCK_TEXT := {"rocket": "ROCKETS!", "laser": "LASERS!", "tesla": "TESLA!",
 	"grenade": "GRENADES!", "burst": "MACHINE GUN!", "homing": "HOMING!",
 	"arrows": "ARROWS!", "dog": "ATTACK DOGS!", "cat": "NINJA CATS!",
-	"cannon": "CANNON!", "snow": "SNOWBALLS!", "rockfall": "ROCKFALL!", "fire_arrows": "FIRE ARROWS!"}
+	"cannon": "CANNON!", "snow": "SNOWBALLS!", "rockfall": "ROCKFALL!", "fire_arrows": "FIRE ARROWS!",
+	"plane": "PAPER PLANES!", "boomerang": "BOOMERANG!", "bowl": "BOWLING!", "monkey": "COCONUTS!",
+	"balloon": "WATER BALLOONS!", "swarm": "BEES!", "cloud": "LIGHTNING!", "pie": "PIES!"}
 const UNLOCK_COLOR := {"rocket": "rocket", "laser": "laser", "tesla": "tesla",  # the banner line's Config colour
 	"grenade": "ground_top", "burst": "fire", "homing": "rocket",
 	"arrows": "wood", "dog": "dog", "cat": "bandana",
-	"cannon": "fire", "snow": "ice", "rockfall": "muted", "fire_arrows": "rocket"}
+	"cannon": "fire", "snow": "ice", "rockfall": "muted", "fire_arrows": "rocket",
+	"plane": "text", "boomerang": "wood", "bowl": "bowl_edge", "monkey": "monkey", "balloon": "balloon",
+	"swarm": "soldier", "cloud": "bolt", "pie": "cream"}
 const INTRO_SPREAD := 25.0 * DEG  # D-116: a new kind's first one comes alone, within this of straight overhead
 const INTRO_AFTER := 0.5  # once it's dealt with, the wave's normal mix starts this soon
 const EMITTER_TOP_CLEAR := 130.0  # lasers and gunners never sit higher than this below the notch: the HUD lives there
@@ -240,6 +374,29 @@ const WEIGHTS := {
 	# From 14 the archer's share is split: about half the volleys are fire volleys
 	14: {"missile": 13, "rocket": 9, "laser": 6, "tesla": 7, "grenade": 7, "burst": 6, "homing": 7,
 		"arrows": 5, "fire_arrows": 5, "dog": 7, "cat": 6, "cannon": 7, "snow": 7, "rockfall": 8},
+	# Round A (D-124): each new kind starts at 9 and settles into an even share; nothing above 9 from wave 15
+	15: {"missile": 8, "rocket": 7, "laser": 7, "tesla": 7, "grenade": 7, "burst": 7, "homing": 6, "arrows": 6,
+		"fire_arrows": 6, "dog": 6, "cat": 6, "cannon": 6, "snow": 6, "rockfall": 6, "plane": 9},
+	16: {"missile": 8, "rocket": 6, "laser": 6, "tesla": 6, "grenade": 6, "burst": 6, "homing": 6, "arrows": 6,
+		"fire_arrows": 6, "dog": 6, "cat": 6, "cannon": 6, "snow": 6, "rockfall": 6, "plane": 5, "boomerang": 9},
+	17: {"missile": 8, "rocket": 6, "laser": 6, "tesla": 6, "grenade": 6, "burst": 6, "homing": 6, "arrows": 6,
+		"fire_arrows": 6, "dog": 5, "cat": 5, "cannon": 5, "snow": 5, "rockfall": 5, "plane": 5, "boomerang": 5,
+		"bowl": 9},
+	18: {"missile": 8, "rocket": 6, "laser": 6, "tesla": 6, "grenade": 5, "burst": 5, "homing": 5, "arrows": 5,
+		"fire_arrows": 5, "dog": 5, "cat": 5, "cannon": 5, "snow": 5, "rockfall": 5, "plane": 5, "boomerang": 5,
+		"bowl": 5, "monkey": 9},
+	19: {"missile": 8, "rocket": 5, "laser": 5, "tesla": 5, "grenade": 5, "burst": 5, "homing": 5, "arrows": 5,
+		"fire_arrows": 5, "dog": 5, "cat": 5, "cannon": 5, "snow": 5, "rockfall": 5, "plane": 5, "boomerang": 5,
+		"bowl": 4, "monkey": 4, "balloon": 9},
+	20: {"missile": 8, "rocket": 5, "laser": 5, "tesla": 5, "grenade": 5, "burst": 5, "homing": 5, "arrows": 5,
+		"fire_arrows": 5, "dog": 5, "cat": 5, "cannon": 5, "snow": 4, "rockfall": 4, "plane": 4, "boomerang": 4,
+		"bowl": 4, "monkey": 4, "balloon": 4, "swarm": 9},
+	21: {"missile": 8, "rocket": 5, "laser": 5, "tesla": 5, "grenade": 5, "burst": 5, "homing": 5, "arrows": 5,
+		"fire_arrows": 4, "dog": 4, "cat": 4, "cannon": 4, "snow": 4, "rockfall": 4, "plane": 4, "boomerang": 4,
+		"bowl": 4, "monkey": 4, "balloon": 4, "swarm": 4, "cloud": 9},
+	22: {"missile": 8, "rocket": 5, "laser": 5, "tesla": 5, "grenade": 4, "burst": 4, "homing": 4, "arrows": 4,
+		"fire_arrows": 4, "dog": 4, "cat": 4, "cannon": 4, "snow": 4, "rockfall": 4, "plane": 4, "boomerang": 4,
+		"bowl": 4, "monkey": 4, "balloon": 4, "swarm": 4, "cloud": 4, "pie": 9},
 }
 
 # ---------------------------------------------------------------- scoring and hits

@@ -204,3 +204,11 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   credits, project name, package com.levelunknown.shieldbo, APK name, web loading screen, leaderboard page. Kept: the
   folder C:\Projects\Shielded, the Cloudflare worker "shielded", D1 "shielded-scores" and shielded.daiphung.com.
 
+### D-120 Code on GitHub; the server deploys from it
+- status: active
+- decided_by: Dai (2026-11-29)
+- references: D-118, server/wrangler.jsonc
+- why: private repo LevelUnknown/shieldbo (like stardust-salvage). The Cloudflare worker "shielded" is linked to it
+  (Workers Builds: branch main, root directory server, deploy command `npx wrangler deploy`), so a push to main
+  updates the leaderboard server; no more pasting code in the dashboard. Dai pushes from his PC.
+

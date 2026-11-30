@@ -5,6 +5,7 @@
 //   POST /api/board {b, n, i, since}      the top rows and your own rank -> {rows, me, total, passed, now}
 //   POST /api/pilot {i, n}                reserve a new soldier name -> {ok} or 409 {taken}
 //   GET  /leaderboard                     the public page: top 100 (add ?board=test for the editor/debug board)
+//   GET  /play/                           the web game (site/play/); "/" goes there
 // The tables are created on first use. Boards: "all" (the game) and "all_test" (editor and debug builds).
 // Deploy: paste this file into the worker's code editor in the Cloudflare dashboard (or `npx wrangler deploy`).
 
@@ -29,7 +30,27 @@ export default {
     if (path === "/api/board") return handleBoard(request, url, env);
     if (path === "/api/pilot") return handlePilot(request, env);
     if (path === "/leaderboard" || path === "/leaderboard/") return leaderboardPage(url, env);
-    if (path === "/") return Response.redirect(new URL("/leaderboard", url).toString(), 302);
+    if (path === "/" || path === "/play") return Response.redirect(new URL("/play/" + url.search, url).toString(), 302);
+
+    // /play/... is the web game (site/play/, Godot's web export). Its engine is kept only as index.wasm.gz: the raw
+    // ~40 MB file is over Cloudflare's 25 MB per-file limit, so it is served gzipped whenever the game asks for
+    // index.wasm (the same trick as Stardust Salvage).
+    if (path.startsWith("/play/") && env.ASSETS) {
+      if (path.endsWith("/index.wasm")) {
+        const gz = await env.ASSETS.fetch(new Request(new URL(path + ".gz", url), request));
+        if (!gz.ok) return gz;
+        return new Response(gz.body, {
+          encodeBody: "manual",
+          headers: { "Content-Type": "application/wasm", "Content-Encoding": "gzip", "Cache-Control": "public, max-age=3600" },
+        });
+      }
+      // Always check for a newer game (index.pck, index.js, index.html) when the page loads: phones otherwise keep
+      // playing an old copy after an update. Unchanged files still come from the browser's cache (a tiny ETag check).
+      const res = await env.ASSETS.fetch(request);
+      const headers = new Headers(res.headers);
+      headers.set("Cache-Control", "no-cache");
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+    }
     return new Response("Not found", { status: 404, headers: { "Content-Type": "text/plain" } });
   },
 };
@@ -239,6 +260,7 @@ td.n{font-weight:600}td.s{text-align:right;font-variant-numeric:tabular-nums;fon
 <body><div class="wrap"><h1>SHIELDBO</h1><p class="sub">Leaderboard · all-time best${test ? '<span class="test">TEST BOARD</span>' : ""}</p>
 ${table}
 <p class="foot">${fmt(total)} soldier${total === 1 ? "" : "s"} on this board. Soldier names are made up by the game; no personal details are shown.${test ? ' <a href="/leaderboard">See the real board</a>' : ""}</p>
+<p class="foot"><a href="/play/" style="color:var(--gold);font-weight:800">PLAY SHIELDBO IN YOUR BROWSER</a></p>
 </div></body></html>`;
   const res = new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": down ? "no-store" : "public, max-age=60" } });
   if (!down) await cache.put(url.toString(), res.clone());

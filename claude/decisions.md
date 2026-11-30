@@ -289,3 +289,14 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   20–35; drops less often after wave 8 (capped +40 s); the wave clock waits up to 3 s for a new kind's solo
   entrance. Bot medians (seeds 21/5): kid wave 9 (~3.3 min), average 18–19 (~6.5–7 min), good ~31 (~11 min),
   perfect 36–46. Run length to be judged on a phone playtest (levers: wave length 20→17 s, earlier density ramp).
+
+### D-130 Web build at shielded.daiphung.com/play/
+- status: active
+- decided_by: Dai (2026-11-30, "add this game to the web so I can try it out")
+- depends_on: D-120
+- references: server/site/play/, server/worker.js
+- why: the same Cloudflare worker serves the game, the API and the leaderboard page (one origin, no CORS). Godot's
+  web export (single-threaded, res://web/shell.html) lives in server/site/play/; the ~40 MB engine is kept only as
+  index.wasm.gz (Cloudflare's per-file limit is 25 MB) and served gzipped, as in Stardust Salvage. "/" goes to
+  /play/. Rebuild: `godot --headless --path . --export-release "Web" /tmp/web/index.html`, copy everything except
+  index.wasm into server/site/play/, `gzip -9 -c /tmp/web/index.wasm > server/site/play/index.wasm.gz`, push.

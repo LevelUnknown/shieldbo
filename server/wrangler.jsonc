@@ -4,6 +4,14 @@
   "name": "shielded",
   "main": "worker.js",
   "compatibility_date": "2026-10-01",
+  // The web game: Godot's web export in site/play/ (index.wasm only as index.wasm.gz, see worker.js)
+  "assets": {
+    "directory": "./site",
+    "binding": "ASSETS",
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "none",
+    "run_worker_first": true
+  },
   "d1_databases": [
     { "binding": "DB", "database_name": "shielded-scores", "database_id": "f4fa0b49-c707-4c45-8438-fafb0d31c320" }
   ],

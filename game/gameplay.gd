@@ -166,6 +166,8 @@ var _dragged := false  # the player has really touched / dragged (hover alone do
 var _touch := -1  # the finger we follow; a second finger is ignored until this one lifts
 var _onboard_side := 1.0  # onboarding missiles alternate left / right
 var rng := RandomNumberGenerator.new()
+var show_fps := false  # a frame-rate readout: the web build with ?fps in the address, or F3 anywhere
+var _fps_log_t := 0.0
 
 enum Fly { NONE, BLOCKED, REACHED, GROUND, GONE }  # what happened to a falling thing this frame (_fly)
 
@@ -173,6 +175,8 @@ enum Fly { NONE, BLOCKED, REACHED, GROUND, GONE }  # what happened to a falling 
 func _ready() -> void:
 	# main.gd is PROCESS_MODE_ALWAYS (so Esc works while paused) and we'd inherit it: opt back in to pausing
 	process_mode = Node.PROCESS_MODE_PAUSABLE
+	if OS.has_feature("web") and Engine.has_singleton("JavaScriptBridge"):
+		show_fps = bool(JavaScriptBridge.eval("new URLSearchParams(window.location.search).has('fps')", true))
 	add_child(world)
 	world.add_child(soldier)
 	world.add_child(shield)
@@ -257,6 +261,9 @@ func clear_threats() -> void:
 
 # ---------------------------------------------------------------- input
 func _unhandled_input(e: InputEvent) -> void:
+	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).physical_keycode == KEY_F3:
+		show_fps = not show_fps  # frame-rate readout on/off
+		return
 	if not running:
 		return
 	# Touch and mouse both just set where the finger is. Touch also arrives as an emulated mouse event, which is
@@ -345,6 +352,11 @@ func _clamp_aim(a: float) -> float:
 func _process(delta: float) -> void:
 	var dt := minf(delta, 1.0 / 30.0)  # a hitch never teleports a missile through the shield
 	_clock += delta
+	if show_fps:
+		_fps_log_t += delta
+		if _fps_log_t >= 1.0:
+			_fps_log_t = 0.0
+			print("fps %d" % Engine.get_frames_per_second())  # also in the browser console, to compare machines
 	if running:
 		_keyboard_aim(dt)
 	# Plain lerp, not lerp_angle: the allowed range is wider than PI, and lerp_angle would take the "short way"
@@ -3882,6 +3894,9 @@ func _draw_shuriken(t: Dictionary) -> void:
 
 # ---------------------------------------------------------------- drawing: HP, onboarding hand, wave banner
 func _draw_overlay() -> void:
+	if show_fps and _font:
+		overlay.draw_string(_font, Vector2(_rect.position.x + 12, _rect.end.y - 14), "FPS %d" % Engine.get_frames_per_second(),
+			HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.85))
 	var top := _safe_top
 	var tint := power.tint()
 	if tint > 0.0:

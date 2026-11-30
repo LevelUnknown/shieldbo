@@ -166,7 +166,13 @@ var _dragged := false  # the player has really touched / dragged (hover alone do
 var _touch := -1  # the finger we follow; a second finger is ignored until this one lifts
 var _onboard_side := 1.0  # onboarding missiles alternate left / right
 var rng := RandomNumberGenerator.new()
-var show_fps := false  # a frame-rate readout: the web build with ?fps in the address, or F3 anywhere
+var show_fps := false
+# Web: the browser shows the system cursor a frame or two ahead of the game's own drawing, so the shield seems to
+# drag behind it. While playing with a mouse we hide it and draw our own crosshair in the same frame as the shield.
+var _reticle_on := OS.has_feature("web")
+var _mouse_seen := false  # the last pointer was a real mouse (not a finger)
+var _mouse_at := Vector2.ZERO
+var _cursor_hidden := false  # a frame-rate readout: the web build with ?fps in the address, or F3 anywhere
 var _fps_log_t := 0.0
 
 enum Fly { NONE, BLOCKED, REACHED, GROUND, GONE }  # what happened to a falling thing this frame (_fly)
@@ -271,6 +277,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	var at := Vector2.INF
 	var real := true  # a press or drag, not a hovering mouse
 	if e is InputEventScreenTouch:
+		_mouse_seen = false  # a finger: no crosshair
 		var st := e as InputEventScreenTouch
 		if st.pressed and _touch == -1:
 			_touch = st.index
@@ -285,6 +292,9 @@ func _unhandled_input(e: InputEvent) -> void:
 	elif e is InputEventMouseMotion:
 		at = e.position
 		real = (e as InputEventMouseMotion).button_mask & MOUSE_BUTTON_MASK_LEFT != 0
+		if e.device != InputEvent.DEVICE_ID_EMULATION:  # a real mouse, not a finger's copy
+			_mouse_seen = true
+			_mouse_at = get_canvas_transform().affine_inverse() * e.position
 	if at == Vector2.INF:
 		return
 	at = get_canvas_transform().affine_inverse() * at
@@ -322,6 +332,13 @@ func _keyboard_aim(dt: float) -> void:
 		_dragged = true
 
 
+func _show_crosshair(on: bool) -> void:
+	if not _reticle_on or on == _cursor_hidden:
+		return
+	_cursor_hidden = on
+	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if on else Input.MOUSE_MODE_VISIBLE
+
+
 func _notification(what: int) -> void:
 	# In a browser, switching tab or clicking outside the game loses the key-up, so a held arrow would stay "down"
 	# and pin the shield to one side. Release the aiming keys whenever the window loses focus.
@@ -330,6 +347,11 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT \
 			or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_touch = -1
+	# The system cursor comes back on the pause menu, the game over card, when leaving the game or the canvas
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_WM_MOUSE_EXIT:
+		if what == NOTIFICATION_WM_MOUSE_EXIT:
+			_mouse_seen = false
+		_show_crosshair(false)
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		for k: Key in AIM_KEYS:
 			if Input.is_physical_key_pressed(k):
@@ -352,6 +374,8 @@ func _clamp_aim(a: float) -> float:
 func _process(delta: float) -> void:
 	var dt := minf(delta, 1.0 / 30.0)  # a hitch never teleports a missile through the shield
 	_clock += delta
+	if _reticle_on:
+		_show_crosshair(running and _mouse_seen)
 	if show_fps:
 		_fps_log_t += delta
 		if _fps_log_t >= 1.0:
@@ -3893,7 +3917,23 @@ func _draw_shuriken(t: Dictionary) -> void:
 
 
 # ---------------------------------------------------------------- drawing: HP, onboarding hand, wave banner
+const CROSS_RECTS: Array[Rect2] = [Rect2(-15, -2, 9, 4), Rect2(6, -2, 9, 4), Rect2(-2, -15, 4, 9), Rect2(-2, 6, 4, 9)]
+
+
+## The web crosshair: a small Contra-style cross in the shield's colour with a dark edge, drawn with rects only
+func _draw_crosshair(p: Vector2) -> void:
+	var col: Color = Config.color("shield")
+	var edge := Color(0, 0, 0, 0.7)
+	for r: Rect2 in CROSS_RECTS:
+		overlay.draw_rect(Rect2(p + r.position - Vector2(2, 2), r.size + Vector2(4, 4)), edge)
+		overlay.draw_rect(Rect2(p + r.position, r.size), col)
+	overlay.draw_rect(Rect2(p - Vector2(2, 2), Vector2(4, 4)), edge)
+	overlay.draw_rect(Rect2(p - Vector2(1, 1), Vector2(2, 2)), Color.WHITE)
+
+
 func _draw_overlay() -> void:
+	if _cursor_hidden:
+		_draw_crosshair(_mouse_at)
 	if show_fps and _font:
 		overlay.draw_string(_font, Vector2(_rect.position.x + 12, _rect.end.y - 14), "FPS %d" % Engine.get_frames_per_second(),
 			HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.85))

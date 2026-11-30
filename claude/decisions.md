@@ -80,7 +80,7 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
 - why: Dai asked for the Contra look. Palette lives in `core/config.gd` COLORS (D-004), extra gameplay keys added there.
 
 ### D-104 All gameplay tuning in one file: `game/tuning.gd`
-- status: active
+- status: superseded (baseline numbers, by D-129)
 - implements: G-CORE
 - depends_on: D-004
 - why: speeds, angles, wave pacing and sizes are consts in one place (preloaded as `T`), so balancing is one
@@ -267,3 +267,25 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
 - implements: G-THREATS
 - why: a comic threat: a hit costs no HP but splats cream on the screen for 2 s (max 65 % opacity, kept high so it
   never hides a threat in time to matter) and resets the streak.
+
+### D-128 Arrival spacing: nothing lands at the same moment out of one shield's reach
+- status: active
+- decided_by: Dai (2026-11-30, "yes" to fixing the unavoidable hits the bot found)
+- caused: by the bot playtest (game/tests/bot_test.tscn): ~25% of hits were two threats landing together >96° apart
+- implements: G-THREATS
+- why: every threat has a predicted ring-arrival window. Mix spawns try other angles, then hold briefly; emitters
+  decide in the last 0.4 s of their warning, give way only to shots in flight / armed or longer-held emitters, dim
+  while held and re-flare; edge lasers/gunners can move along the edge; a ninja cat hops once (hidden by its puff);
+  instant shots (laser, lightning, boss eye laser) also wait after a recent landing. Homing missiles join nearby
+  arrivals. Tesla zig-zags fade near the shield so they stay in reach. ARRIVAL_GAP 0.7 s, shrinking over waves
+  18–36 to a floor of 0.25 s (late-game skill, no "kill screen"). Result: unavoidable hits ~4% (was ~25%).
+
+### D-129 Difficulty ramp retuned with the bot
+- status: active
+- supersedes: D-104 (its baseline ramp numbers; tuning.gd stays the one place for numbers)
+- decided_by: Dai (2026-11-30, aim: an average player sees much more of the 22 kinds)
+- implements: G-PROGRESS
+- why: speed +0.08/wave to 2.3 then +0.03/wave to 2.8; spawn floor 0.22 s then 0.13 s and live cap 14→22 over waves
+  20–35; drops less often after wave 8 (capped +40 s); the wave clock waits up to 3 s for a new kind's solo
+  entrance. Bot medians (seeds 21/5): kid wave 9 (~3.3 min), average 18–19 (~6.5–7 min), good ~31 (~11 min),
+  perfect 36–46. Run length to be judged on a phone playtest (levers: wave length 20→17 s, earlier density ramp).

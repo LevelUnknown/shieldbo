@@ -42,6 +42,8 @@ const ROCKET_MAX := 950.0
 const TESLA_SPEED := 170.0
 const TESLA_AMP := 55.0
 const TESLA_FREQ := 2.2
+const TESLA_FADE := 260.0  # its zig-zag fades to nothing over the last this-many px to the shield (D-128), so it
+                           # crosses the ring where it was aimed: always inside the shield's (and the keys') reach
 const LASER_TELEGRAPH := 1.1
 const LASER_TELEGRAPH_MIN := 0.6
 const LASER_BEAM_TIME := 0.15
@@ -89,6 +91,8 @@ const HOMING_MARGIN := 25.0 * DEG  # aims this far past the shield's edge (and i
 const HOMING_LOCK_DIST := 320.0  # inside this (from the shield centre) it commits: straight in, so it's fair.
                                  # 320 leaves 0.58 s from lock to the shield even at the speed cap
 const HOMING_FADE := 50.0  # the swing eases off over this distance before the lock (short, so it gets round)...
+const HOMING_JOIN := 40.0 * DEG  # spacing (D-128): coming in about when other things land, it comes in within
+                                 # this of all of them (as near as it can), so one shield position covers them all
 const HOMING_LOCK_TURN := 6.0  # ...so on locking it whips round to face him at this rate (rad/s), then flies straight
 const HOMING_EDGE_MIN := 40.0  # an unseen missile isn't fair: its push toward a side edge fades out from
 const HOMING_EDGE_SOFT := 100.0  # MIN + SOFT px away to nothing at MIN px, so it runs down the edge instead
@@ -308,6 +312,33 @@ const SLOW_TIME := 5.0  # slow motion: every threat and spawn runs at SLOW_SCALE
 const SLOW_SCALE := 0.5
 const POWER_WARN := 1.0  # the last second of either, it flickers, so it never ends by surprise
 
+# ---------------------------------------------------------------- arrival spacing (D-128)
+# Nothing lands at the same moment as something else out of one shield's reach. Every threat's ring arrival (time and
+# angle, a window for bursts, volleys and pairs) is predicted; a new threat from the mix that would land within
+# ARRIVAL_GAP of another, more than SAFE_SPAN away round the ring, is sent from another angle (or, failing that, held
+# a moment, then sent where one shield covers both); an emitter about to fire (gunner, archer, cannon, monkey, laser,
+# cloud, boss guns) waits a moment, its warning dimmed, giving way to shots on their way and to emitters that have
+# waited longer; a ninja cat hops to a clear spot instead. Friendly drops don't count.
+const ARRIVAL_GAP := 0.7  # seconds: time to block one and turn for the next (a slow bolt 0.7 s behind is ~170 px out)
+const SAFE_SPAN := 80.0 * DEG  # under the shield's 96 deg cover (40 each side plus 8 grace): room for a little aim error
+const SPACING_TRIES := 8  # angles tried for a new threat from the mix before holding it
+const SPAWN_HOLD_MAX := 1.0  # the longest a new threat is held before it's sent where one shield covers both
+const HOLD_MAX := 1.5  # the longest an emitter's warning is stretched (long enough to let a homing missile land)
+const MOVED_TELEGRAPH := 0.45  # an edge laser or gunner held REAIM_AFTER moves within reach: its fresh warning there
+                               # (a laser's never under LASER_TELEGRAPH_MIN)
+const REAIM_AFTER := 0.5  # held this long with no gap: an edge laser or gunner moves, a ninja cat hops (never stalls)
+const HOLD_LEAD := 0.4  # an emitter decides in the last this-many seconds of its warning: fire, or hold (dimmed, its
+                        # warning kept at this much) until clear; once clear, the last of its warning plays out, so
+                        # the last flash (a laser's solid line: its last 0.2 s) always means "fires now"
+# The ramp goes on (D-129): the gap shrinks to ARRIVAL_GAP_LATE over waves GAP_SHRINK_FROM..GAP_SHRINK_TO, then on at
+# that rate down to ARRIVAL_GAP_FLOOR (from wave 36). It never reaches 0 (no "kill screen"): speed and density end
+# the longest runs
+const ARRIVAL_GAP_LATE := 0.45
+const GAP_SHRINK_FROM := 18
+const GAP_SHRINK_TO := 28
+const ARRIVAL_GAP_FLOOR := 0.25
+const SPAWN_RETRY := 0.1  # a threat from the mix held for spacing is tried again this often
+
 # ---------------------------------------------------------------- the supply crate (D-115): a friend, don't block it
 const CRATE_FROM_WAVE := 3
 const CRATE_EVERY_MIN := 25.0  # seconds between crates, counted only while he's hurt and no crate is falling
@@ -321,17 +352,27 @@ const CRATE_COVER_TRIM := 4.0 * DEG  # a crate only bursts on the shield's face 
                                      # grace at its tips: letting help through should be easy, not pixel-perfect
 
 # ---------------------------------------------------------------- waves
+const DROP_LATER := 8.0  # crates and power-ups: this many seconds longer between drops for each wave after...
+const DROP_LATER_FROM := 8  # ...this one (D-129)...
+const DROP_LATER_MAX := 40.0  # ...but never more than this much longer
 const WAVE_LENGTH := 20.0
 const WAVE_LENGTH_LATE := 15.0  # from wave LATE_FROM on, waves are shorter (D-124): the roster is big, keep it moving
 const LATE_FROM := 15
 const WAVE_BREAK := 1.5
 const SPAWN_BASE := 1.3
-const SPAWN_DECAY := 0.88
-const SPAWN_MIN := 0.40
-const SPEED_STEP := 0.07
-const SPEED_CAP := 1.7
+const SPAWN_DECAY := 0.85
+const SPAWN_MIN := 0.22
+const SPEED_STEP := 0.08
+const SPEED_CAP := 2.3
+const SPEED_STEP_LATE := 0.03  # then still a little faster each wave after SPEED_LATE_FROM...
+const SPEED_LATE_FROM := 18
+const SPEED_CAP_LATE := 2.8  # ...up to this (about wave 35)
 const MAX_ALIVE_BASE := 2
-const MAX_ALIVE_CAP := 12
+const MAX_ALIVE_CAP := 14
+const DENSE_FROM := 20  # the ramp goes on (D-129): from this wave the spawn floor shrinks and the live cap grows...
+const DENSE_TO := 35  # ...reaching these by this wave
+const SPAWN_MIN_LATE := 0.13
+const MAX_ALIVE_LATE := 22
 const UNLOCK := {2: "rocket", 3: "laser", 4: "tesla", 5: "grenade", 6: "burst", 7: "homing",  # wave -> new threat
 	8: "arrows", 9: "dog", 10: "cat", 11: "cannon", 12: "snow", 13: "rockfall", 14: "fire_arrows",
 	15: "plane", 16: "boomerang", 17: "bowl", 18: "monkey", 19: "balloon", 20: "swarm", 21: "cloud", 22: "pie"}
@@ -349,6 +390,7 @@ const UNLOCK_COLOR := {"rocket": "rocket", "laser": "laser", "tesla": "tesla",  
 	"swarm": "soldier", "cloud": "bolt", "pie": "cream"}
 const INTRO_SPREAD := 25.0 * DEG  # D-116: a new kind's first one comes alone, within this of straight overhead
 const INTRO_AFTER := 0.5  # once it's dealt with, the wave's normal mix starts this soon
+const INTRO_PAUSE_MAX := 3.0  # the wave's clock waits for that solo entrance this long at most (no lull, no long wave)
 const EMITTER_TOP_CLEAR := 130.0  # lasers and gunners never sit higher than this below the notch: the HUD lives there
 # Spawn weights: the highest listed wave at or below the current wave is used. Each table sums to 100 from wave 5,
 # and no kind is more than about a fifth of the mix once all of them are in (wave 10 on: the whole roster).

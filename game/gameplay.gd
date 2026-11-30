@@ -123,6 +123,18 @@ var boss: Boss = Boss.new()  # the boss fight (D-125): drawn under the threats, 
 var power: PowerUps = PowerUps.new()  # the power-ups' timers and drawing (D-126)
 var fights := 0  # boss fights so far this run
 var boss_bonus := 0  # the last boss bonus paid (public: the smoke test reads it)
+var _spawn_hold := 0.0  # how long the next threat from the mix has been held for spacing (D-128)
+var _pending_kind := ""  # ...and what it is (it stays the same kind while it's held)...
+var _retry_in := 0.0  # ...and when it's tried again (every SPAWN_RETRY)
+var spacing_moved := 0  # threats sent from another angle, held, or emitters held, for spacing (the tests read these)
+var spacing_held := 0
+var _gclock := 0.0  # game seconds (slowed by slow motion, like the threats): when things landed
+var _landed: Array = []  # [when, angle] of recent blocks: an instant shot (laser, bolt) won't fire just after one
+                         # far round the ring (D-128)
+var _arr: Array = []  # every arrival coming up ([from, to, angle], _predict), worked out once a frame...
+var _arr_src: Array = []  # ...and whose each one is
+var _arr_ok := false  # (false: work them out again: a new frame, a new threat, a shot fired)
+var _arr_born := 0
 var _reward_due := false  # a boss was just beaten: drop its reward parachute after this frame's threat loop
 
 var _rect := Rect2(0, 0, 720, 1280)
@@ -133,7 +145,8 @@ var _break_left := 0.0
 var _banner := {}  # {text, sub, sub_col, age} while a "WAVE N" banner is showing
 var _intro := ""  # D-116: the kind this wave unlocked, waiting to make its entrance alone
 var _intro_alone := false  # ...and it's in the air now: the normal mix waits until it's dealt with
-var _crate_in := 30.0  # seconds until the next supply crate (counts down only while he's hurt)
+var _intro_paused := 0.0  # how long this wave's clock has been paused for that solo entrance (at most INTRO_PAUSE_MAX)
+var _crate_in := -1.0  # seconds until the next supply crate (counts down only while he's hurt; < 0: not drawn yet)
 var _sparks: Array[Dictionary] = []  # little bursts: {pos, age, col, ang}
 var _pops: Array[Dictionary] = []  # floating "+1" text from crates: {pos, age, text, col, cross}
 var _born: Array[Dictionary] = []  # bullets, arrows and shurikens fired this frame, added after the threat loop
@@ -167,6 +180,8 @@ func _ready() -> void:
 	world.add_child(fx)
 	add_child(overlay)
 	boss.spawner = spawn
+	boss.clear_check = _boss_clear
+	boss.rng = rng  # one random stream for the whole run: reproducible from a seed
 	boss.defeated.connect(_on_boss_defeated)
 	boss.escaped.connect(_on_boss_escaped)
 	power.shield = shield
@@ -193,7 +208,7 @@ func _layout() -> void:
 # ---------------------------------------------------------------- the contract
 func start() -> void:
 	rng.randomize()
-	_crate_in = rng.randf_range(T.CRATE_EVERY_MIN, T.CRATE_EVERY_MAX)
+	_crate_in = -1.0  # drawn when crates start (wave 3), not now: a test may seed rng first, and then a run replays
 	running = true
 
 
@@ -208,7 +223,10 @@ func continue_game() -> void:
 	splat = 0.0
 	cream = 0.0
 	power.clear()
-	boss.hold(T.CONTINUE_GRACE)  # a boss fight resumes where it was, after the same grace
+	boss.hold(T.CONTINUE_GRACE)  # a boss fight resumes where it was, after the same grace (its held attack dropped)
+	_pending_kind = ""  # nothing from before the fall still waiting to come in
+	_spawn_hold = 0.0
+	_landed.clear()
 	# The grace must hold every spawn path, not just the normal mix: an intro or a crate would otherwise drop in at
 	# once. From wave 2 the wave break does that (onboarding has no break, so it waits on _spawn_in instead). A kind
 	# that hadn't made its solo entrance yet (_intro) still gets it, after the grace.
@@ -233,6 +251,8 @@ func aim_at(pos: Vector2) -> void:
 
 func clear_threats() -> void:
 	threats.clear()
+	_landed.clear()
+	_arr_ok = false
 
 
 # ---------------------------------------------------------------- input
@@ -343,6 +363,8 @@ func _process(delta: float) -> void:
 		power.update(dt)
 		# Slow motion (D-126) slows every threat, spawn and the boss; the soldier, his shield and the effects run on
 		var tdt := dt * power.time_scale()
+		_gclock += tdt
+		_arr_ok = false  # everything has moved: arrivals are worked out again (once) this frame
 		boss.update(tdt, dt)
 		if boss.active and boss.act == "done":
 			boss.active = false
@@ -415,7 +437,10 @@ func _update_waves(dt: float) -> void:
 				spawn("missile", -PI / 2.0 + _onboard_side * off, T.ONBOARD_DIST)
 				_spawn_in = T.ONBOARD_INTERVAL
 		return
-	_wave_time += dt
+	if (_intro == "" and not _intro_alone) or _intro_paused >= T.INTRO_PAUSE_MAX:
+		_wave_time += dt
+	else:
+		_intro_paused += dt  # a new kind's solo entrance eats at most a little of the wave: no lull after a long one
 	if _break_left > 0.0:
 		_break_left -= dt  # a breather after the banner: nothing new spawns
 	elif _intro != "":
@@ -432,9 +457,20 @@ func _update_waves(dt: float) -> void:
 	else:
 		_spawn_in -= dt
 		if _spawn_in <= 0.0:
-			_spawn_in = maxf(T.SPAWN_MIN, T.SPAWN_BASE * pow(T.SPAWN_DECAY, wave - 2))
-			if _alive_in() < mini(T.MAX_ALIVE_CAP, T.MAX_ALIVE_BASE + wave):
-				spawn()
+			# (the ramp goes on, D-129: from DENSE_FROM the floor and the cap keep moving, to DENSE_TO)
+			var dense := clampf(float(wave - T.DENSE_FROM) / float(T.DENSE_TO - T.DENSE_FROM), 0.0, 1.0)
+			_spawn_in = maxf(lerpf(T.SPAWN_MIN, T.SPAWN_MIN_LATE, dense), T.SPAWN_BASE * pow(T.SPAWN_DECAY, wave - 2))
+			var cap := roundi(lerpf(T.MAX_ALIVE_CAP, T.MAX_ALIVE_LATE, dense))
+			if _pending_kind == "" and _alive_in() < mini(cap, T.MAX_ALIVE_BASE + wave):
+				_pending_kind = _pick_kind()
+				_retry_in = 0.0
+		if _pending_kind != "":
+			# (while it's held for spacing, it's tried again every SPAWN_RETRY)
+			_retry_in -= dt
+			if _retry_in <= 0.0:
+				_retry_in = T.SPAWN_RETRY
+				if not spawn_spaced(_pending_kind, NAN, T.SPAWN_RETRY).is_empty():
+					_pending_kind = ""
 	if _wave_time >= wave_length():
 		if wave % T.BOSS_EVERY == 0:
 			start_boss()  # between this wave and the next, so the unlock waves never move
@@ -477,6 +513,12 @@ func _on_boss_defeated(bonus: int) -> void:
 			_puff(t["pos"])
 			t["dead"] = true
 	_reward_due = true
+
+
+## Drops come a little less often in later waves (D-129): DROP_LATER seconds more per wave after DROP_LATER_FROM, up
+## to DROP_LATER_MAX, so a long run is decided by skill, not by healing.
+func _drop_later() -> float:
+	return minf(T.DROP_LATER_MAX, T.DROP_LATER * maxf(0.0, wave - T.DROP_LATER_FROM))
 
 
 ## A beaten boss's reward: a parachute drop straight away, a crate if he's hurt, otherwise a power-up (unless one is
@@ -527,20 +569,25 @@ func _update_crate(dt: float) -> void:
 	for t in threats:
 		if t["kind"] == "crate":
 			return  # a crate or a power-up is already falling
+	if _crate_in < 0.0:
+		_crate_in = rng.randf_range(T.CRATE_EVERY_MIN, T.CRATE_EVERY_MAX)  # the first one
 	_crate_in -= dt
 	if _crate_in <= 0.0:
 		var angle := -PI / 2.0 + rng.randf_range(-T.CRATE_SPREAD, T.CRATE_SPREAD)
 		if hurt:
 			spawn("crate", angle)
-			_crate_in = rng.randf_range(T.CRATE_EVERY_MIN, T.CRATE_EVERY_MAX)
+			_crate_in = rng.randf_range(T.CRATE_EVERY_MIN, T.CRATE_EVERY_MAX) + _drop_later()
 		else:
 			spawn(PowerUps.KINDS[rng.randi() % PowerUps.KINDS.size()], angle)
-			_crate_in = rng.randf_range(T.POWERUP_EVERY_MIN, T.POWERUP_EVERY_MAX)
+			_crate_in = rng.randf_range(T.POWERUP_EVERY_MIN, T.POWERUP_EVERY_MAX) + _drop_later()
 
 
 func _next_wave() -> void:
 	wave += 1
+	_pending_kind = ""
+	_spawn_hold = 0.0
 	_wave_time = 0.0
+	_intro_paused = 0.0
 	_break_left = T.WAVE_BREAK
 	_spawn_in = 0.0
 	_intro = T.UNLOCK.get(wave, "")
@@ -566,14 +613,44 @@ func _alive_in() -> int:
 	return n
 
 
+## How much faster than at the start things fly this wave: SPEED_STEP more a wave up to SPEED_CAP, then (the ramp goes
+## on, D-129) SPEED_STEP_LATE more a wave after SPEED_LATE_FROM, up to SPEED_CAP_LATE.
 func _speed_mult() -> float:
-	return minf(T.SPEED_CAP, 1.0 + T.SPEED_STEP * maxf(0.0, wave - 2))
+	var m := minf(T.SPEED_CAP, 1.0 + T.SPEED_STEP * maxf(0.0, wave - 2))
+	return minf(T.SPEED_CAP_LATE, m + T.SPEED_STEP_LATE * maxf(0.0, wave - T.SPEED_LATE_FROM))
+
+
+## The arrival gap this wave (D-128): ARRIVAL_GAP, shrinking to ARRIVAL_GAP_LATE over waves GAP_SHRINK_FROM..TO, and on
+## at the same rate down to ARRIVAL_GAP_FLOOR.
+func _gap() -> float:
+	var k := maxf(0.0, float(wave - T.GAP_SHRINK_FROM) / float(T.GAP_SHRINK_TO - T.GAP_SHRINK_FROM))
+	return maxf(T.ARRIVAL_GAP_FLOOR, lerpf(T.ARRIVAL_GAP, T.ARRIVAL_GAP_LATE, k))
 
 
 # ---------------------------------------------------------------- spawning
 ## Make a threat. kind "" = pick by this wave's weights. angle (from the shield centre, upper half) NAN = random.
 ## dist < 0 = just off the edge of the screen. Returns the new threat.
 func spawn(kind: String = "", angle: float = NAN, dist: float = -1.0) -> Dictionary:
+	var t := _build(kind, angle, dist)
+	_commit(t)
+	return t
+
+
+## Puts a built threat into play, with what comes with it: a snowball's partner, a swarm's bees, a cat's smoke.
+func _commit(t: Dictionary) -> void:
+	_arr_ok = false  # a new arrival: spacing works them out again
+	threats.append(t)
+	if t.has("pair"):
+		threats.append(t["pair"])
+	if t["kind"] == "swarm":
+		threats.append_array(t["bees"])  # after their leader, so they follow where it has just moved to
+	elif t["kind"] == "cat":
+		_puff(t["pos"])
+
+
+## Makes a threat (see spawn) without putting it into play, so arrival spacing (D-128) can look at where and when it
+## would land first. No side effects.
+func _build(kind: String, angle: float, dist: float) -> Dictionary:
 	if kind == "":
 		kind = _pick_kind()
 	var fire := kind == "fire_arrows"  # a fire volley is the archer's volley, burning (it unlocks on its own wave)
@@ -664,7 +741,7 @@ func spawn(kind: String = "", angle: float = NAN, dist: float = -1.0) -> Diction
 			var t2 := {"kind": "snowball", "pos": _center + dir2 * _ray_to_edge(dir2, _rect.grow(40.0)), "age": 0.0,
 				"state": "in", "phase": 0.0, "wait": T.SNOW_PAIR_DELAY}
 			_lob_snow(t2, m)
-			threats.append(t2)
+			t["pair"] = t2
 		"rockfall":
 			# Invisible: it only drops ROCK_COUNT rocks from the top, ROCK_GAP apart (_update_rockfall)
 			t["pos"] = Vector2(_center.x, _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR)
@@ -681,7 +758,6 @@ func spawn(kind: String = "", angle: float = NAN, dist: float = -1.0) -> Diction
 			t["act_t"] = 0.0
 			t["throws"] = 0
 			t["m"] = m
-			_puff(pos)
 		"plane":
 			# Flies in polar terms round him: its distance shrinks steadily while its angle wobbles, then swerves
 			t["rad"] = dist
@@ -738,9 +814,6 @@ func spawn(kind: String = "", angle: float = NAN, dist: float = -1.0) -> Diction
 			t["pos"] = _wall_point(t, 30.0, T.PIE_UP_MIN)  # always lobbed in from a side wall
 			t["rot"] = 0.0
 			_lob_in(t, m, T.PIE_SPEED, T.PIE_T_MIN, T.PIE_T_MAX, T.PIE_GRAVITY)
-	threats.append(t)
-	if kind == "swarm":
-		threats.append_array(t["bees"])  # after their leader, so they follow where it has just moved to
 	return t
 
 
@@ -927,8 +1000,8 @@ func _place_dog(t: Dictionary, m: float) -> void:
 	t["bark_at"] = -1.0  # age when it barked, stopped just inside the edge
 
 
-## The ninja cat's second spot: CAT_HOP_MIN..MAX round from the first (seen from the soldier), staying inside the
-## spawn band, at the screen edge.
+## The ninja cat's second spot, a first guess (it's picked for real as it pops up there: _update_cat): CAT_HOP_MIN..MAX
+## round from the first (seen from the soldier), staying inside the spawn band, at the screen edge.
 func _cat_second_spot(first: float) -> Vector2:
 	var lo := -PI + T.SPAWN_EDGE_ANGLE
 	var hi := -T.SPAWN_EDGE_ANGLE
@@ -937,9 +1010,7 @@ func _cat_second_spot(first: float) -> Vector2:
 	var a := first + s * hop
 	if a < lo or a > hi:
 		a = first - s * hop  # no room that way: go round the other way
-	a = clampf(a, lo, hi)
-	var dir := Vector2.from_angle(a)
-	return _center + dir * _edge_dist(dir, T.CAT_INSET, T.CAT_TOP_PAD)
+	return _cat_point(clampf(a, lo, hi))
 
 
 ## A grenade is lobbed from a side wall in a gravity arc: either straight at him, or short so it lands on the ground
@@ -1024,6 +1095,476 @@ func _rejag(t: Dictionary) -> void:
 		j.append(rng.randf_range(-11.0, 11.0))
 	t["jag"] = j
 	t["jag_t"] = 0.05
+
+
+# ---------------------------------------------------------------- arrival spacing (D-128)
+## A new threat, placed so it never lands within the gap (_gap) of another arrival more than SAFE_SPAN round the ring
+## away: from `angle` (or, NAN, one of SPACING_TRIES random ones). If none fits, it's held (returns {}; the mix tries
+## again every SPAWN_RETRY, adding dt each time) for up to SPAWN_HOLD_MAX, then sent from near the arrival it clashes
+## with, so one shield covers both. Public: the smoke test uses it. The mix spawns this way; intros, crates and
+## scripted spawns don't.
+func spawn_spaced(kind: String, angle: float = NAN, dt: float = 0.0) -> Dictionary:
+	var arr := _arrivals()
+	var lo := -PI + T.SPAWN_EDGE_ANGLE
+	var hi := -T.SPAWN_EDGE_ANGLE
+	var last: Dictionary = {}
+	var only_homing := true  # every clash so far was an unlocked homing missile's "any angle" window
+	for i in (1 if not is_nan(angle) else T.SPACING_TRIES):
+		var cand := _build(kind, angle if not is_nan(angle) else rng.randf_range(lo, hi), -1.0)
+		var w := _predict(cand)
+		if w.is_empty() or _clash(w, arr) < 0:
+			if i > 0:
+				spacing_moved += 1
+			if _spawn_hold > 0.0:
+				spacing_held += 1
+			_spawn_hold = 0.0
+			_commit(cand)
+			return cand
+		only_homing = only_homing and w.size() <= 3 and _find_clash({}, w, false).size() > 3
+		last = cand
+	if only_homing:
+		# Only a homing missile in the way: no use waiting (it lands wherever the shield isn't, and it joins what
+		# lands near its time on its own), so it comes in now
+		_spawn_hold = 0.0
+		_commit(last)
+		return last
+	if _spawn_hold < T.SPAWN_HOLD_MAX:
+		_spawn_hold += dt
+		return {}
+	# Held as long as it may be: from near the arrival it clashes with, so one shield position covers both. Only an
+	# arrival with a real angle can be met (an unlocked homing missile's "any angle" can't): with none, it comes from
+	# the last angle tried (and a homing missile always goes on from where it is: it joins on its own)
+	var cand2 := last
+	var wl := _predict(last)
+	if wl.size() <= 3:
+		var to := _clash_angle(wl, {}, false)
+		if not is_nan(to):
+			cand2 = _build(kind, clampf(_unwrap(to) + rng.randf_range(-0.25, 0.25), lo, hi), -1.0)
+			spacing_moved += 1
+	_spawn_hold = 0.0
+	_commit(cand2)
+	return cand2
+
+
+## May the boss fire these planned shots now (spacing, D-128)? Each is built where its gun is and its landing checked.
+func _boss_clear(shots: Array) -> bool:
+	var arr := _arrivals()
+	for shot: Array in shots:
+		var rel := boss.position + (shot[1] as Vector2) - _center
+		var cand := _build(shot[0], rel.angle(), rel.length())
+		if shot[2] != Vector2.INF:
+			cand["way"] = shot[2]
+		var w := _predict(cand)
+		if not w.is_empty() and _clash(w, arr) >= 0:
+			return false
+	return true
+
+
+## An emitter (gunner, archer, cannon, monkey, laser, cloud) decides in the last HOLD_LEAD of its warning: if its shots
+## would land within the gap of something it must give way to (_find_clash) more than SAFE_SPAN round the ring, it
+## waits, its warning kept at HOLD_LEAD and drawn dimmed ("holding"); once clear it's "armed" and the rest of its
+## warning plays out (the last flash means "fires now"). Held REAIM_AFTER with no gap, an edge laser or gunner moves
+## along the edge to within reach of what it clashes with and starts a fresh warning there (once); held HOLD_MAX in
+## all, anything fires. A boss's guns are only held while the boss is fighting. True = wait this frame.
+func _hold_fire(t: Dictionary, dt: float) -> bool:
+	if t.get("armed", false) or _warn_left(t) > T.HOLD_LEAD:
+		return false
+	if t.has("follow") and not boss.fighting():
+		t["armed"] = true
+		return false
+	var w := _predict(t)
+	var clash := _find_clash(t, w, true)
+	var held := float(t.get("held", 0.0))
+	if clash.is_empty() or held >= T.HOLD_MAX:
+		t["armed"] = true  # (held as long as it may be: it fires)
+		t["holding"] = false
+		return false
+	# (moves only if the gap isn't about to open anyway: what it clashes with lands and is out of the way soon)
+	if held >= T.REAIM_AFTER and (t["kind"] == "laser" or t["kind"] == "burst") and not t.has("follow") \
+			and not t.get("moved", false) and float(clash[1]) + _gap() - float(w[0]) > 0.3:
+		var to := _clash_angle(w, t, true)
+		if not is_nan(to):  # (an unlocked homing missile has no angle to move to: it just waits for it)
+			to = _unwrap(to)
+			var now := _unwrap(((t["emitter"] as Vector2) - _center).angle())
+			var ang := clampf(to + clampf(now - to, -0.6 * T.SAFE_SPAN, 0.6 * T.SAFE_SPAN),
+				-PI + T.SPAWN_EDGE_ANGLE, -T.SPAWN_EDGE_ANGLE)
+			var dir := Vector2.from_angle(ang)
+			t["emitter"] = _center + dir * _edge_dist(dir, 30.0 if t["kind"] == "laser" else 44.0)
+			t["pos"] = t["emitter"]
+			t["moved"] = true
+			t["holding"] = false
+			t["tele"] = float(t["age"]) + (maxf(T.MOVED_TELEGRAPH, T.LASER_TELEGRAPH_MIN) if t["kind"] == "laser"
+				else T.MOVED_TELEGRAPH)
+			spacing_moved += 1
+			_arr_ok = false
+			return true
+	if held == 0.0:
+		spacing_held += 1
+	t["held"] = held + dt
+	t["holding"] = true
+	_pin_warn(t, T.HOLD_LEAD)
+	return true
+
+
+## Seconds of warning an emitter has left (INF while a cloud is still drifting in).
+func _warn_left(t: Dictionary) -> float:
+	match t["kind"]:
+		"cloud":
+			return T.CLOUD_TELEGRAPH - float(t["act_t"]) if t["act"] == "tele" else INF
+		"monkey":
+			return T.MONKEY_POP - float(t["act_t"]) if t["act"] == "pop" else INF
+	return float(t["tele"]) - float(t["age"])
+
+
+## Sets an emitter's warning to have `left` seconds to go.
+func _pin_warn(t: Dictionary, left: float) -> void:
+	match t["kind"]:
+		"cloud":
+			t["act_t"] = T.CLOUD_TELEGRAPH - left
+		"monkey":
+			t["act_t"] = T.MONKEY_POP - left
+		_:
+			t["tele"] = float(t["age"]) + left
+
+
+## Does threat t's window w (it's `t`'s own, or where t would be) land within the gap of an arrival more than
+## SAFE_SPAN away? The clashing arrival's window (one with a real angle if there is one), or [] if none. `by_rank`:
+## only arrivals t must give way to count (_gives_way), and an instant shot (laser, bolt) also counts blocks of the
+## last gap (it mustn't fire just after one far round the ring: no time to turn).
+func _find_clash(t: Dictionary, w: Array, by_rank: bool) -> Array:
+	if w.is_empty():
+		return []
+	var arr := _arrivals()
+	var gap := _gap()
+	var any: Array = []
+	for i in arr.size():
+		var src: Dictionary = _arr_src[i]
+		if is_same(src, t) or not _overlap(w, arr[i], gap) or (by_rank and not _gives_way(t, src)):
+			continue
+		if (arr[i] as Array).size() <= 3:
+			return arr[i]
+		if any.is_empty():
+			any = arr[i]
+	if by_rank and (t["kind"] == "laser" or t["kind"] == "cloud"):
+		for l: Array in _landed:
+			var ago := _gclock - float(l[0])
+			if ago <= gap and -ago >= float(w[0]) - gap and absf(angle_difference(float(l[1]), float(w[2]))) > T.SAFE_SPAN:
+				return [-ago, -ago, l[1]]
+	return any
+
+
+## The angle of an arrival window w clashes with that has a real one (not an unlocked homing missile's), or NAN.
+## t: whose window it is ({} for one not in play yet).
+func _clash_angle(w: Array, t: Dictionary, by_rank: bool) -> float:
+	var c := _find_clash(t, w, by_rank)
+	return float(c[2]) if c.size() == 3 else NAN
+
+
+## Must emitter t give way to src's arrival? Always to shots already on their way and to emitters that are committed
+## (armed, or firing); to another emitter still deciding only if it has held longer (a tie: the one listed first).
+## So two emitters never wait for each other.
+func _gives_way(t: Dictionary, src: Dictionary) -> bool:
+	if not _deciding(src):
+		return true
+	var hs := float(src.get("held", 0.0))
+	var ht := float(t.get("held", 0.0))
+	if hs != ht:
+		return hs > ht
+	return threats.find(src) < threats.find(t)
+
+
+## An emitter that hasn't committed to firing yet (it may still be held, or move).
+func _deciding(t: Dictionary) -> bool:
+	if t["state"] != "in" or t.get("armed", false):
+		return false
+	match t["kind"]:
+		"laser", "cannon":
+			return true
+		"cloud":
+			return t["act"] != "bolt"
+		"burst", "arrows":
+			return int(t["shots"]) == 0
+		"monkey":
+			return t["act"] == "pop"
+		"cat":
+			return t["act"] == "crouch"
+	return false
+
+
+## The first arrival in `arr` that lands within the gap of window w and more than SAFE_SPAN away from it (-1: none).
+## A homing missile's window has no fixed angle (a 4th entry): anything landing then clashes with it.
+func _clash(w: Array, arr: Array) -> int:
+	var gap := _gap()
+	for i in arr.size():
+		if _overlap(w, arr[i], gap):
+			return i
+	return -1
+
+
+func _overlap(w: Array, a: Array, gap: float) -> bool:
+	return float(a[1]) >= float(w[0]) - gap and float(a[0]) <= float(w[1]) + gap \
+		and (a.size() > 3 or w.size() > 3 or absf(angle_difference(float(a[2]), float(w[2]))) > T.SAFE_SPAN)
+
+
+## An angle on the continuous stretch the shield's aim uses (an angle just below flat on the left is near -PI, not
+## +PI): clamping to the spawn band needs it.
+func _unwrap(a: float) -> float:
+	return a - TAU if a > PI / 2.0 else a
+
+
+## Every arrival coming up, as [from, to, angle] (seconds from now, where on the ring), in threat order (then this
+## frame's new shots); _arr_src says whose. Worked out once a frame (again after a new threat or a shot fired). Windows
+## already over are left out.
+func _arrivals() -> Array:
+	if _arr_ok and _arr_born == _born.size():
+		return _arr
+	_arr = []
+	_arr_src = []
+	_add_arrivals(threats)
+	_add_arrivals(_born)
+	_arr_ok = true
+	_arr_born = _born.size()
+	return _arr
+
+
+func _add_arrivals(list: Array[Dictionary]) -> void:
+	for t in list:
+		if t.get("dead", false):
+			continue
+		var w := _predict(t)
+		if not w.is_empty() and float(w[1]) >= 0.0:
+			_arr.append(w)
+			_arr_src.append(t)
+
+
+## A block just happened at `at` on the shield: remembered for the gap, for instant shots (_find_clash).
+func _remember_landing(at: Vector2) -> void:
+	while not _landed.is_empty() and _gclock - float(_landed[0][0]) > T.ARRIVAL_GAP:
+		_landed.pop_front()
+	_landed.append([_gclock, (at - _center).angle()])
+
+
+## When and where threat t will land on the ring: [from, to, angle], or [] if it won't (or can't be told): seconds
+## from now, a window for bursts, volleys and pairs. Emitters still charging and animals still on the ground count by
+## when their shots or leaps will land; a swarm counts once, by its leader.
+func _predict(t: Dictionary) -> Array:
+	var kind: String = t["kind"]
+	var st: String = t["state"]
+	var c := _center
+	if kind in DEBRIS or kind == "crate" or kind == "bee":
+		return []
+	if kind == "swarm":
+		var live := false
+		for b: Dictionary in t["bees"]:
+			live = live or (b["state"] == "in" and not b.get("gone", false))
+		if not live:
+			return []
+		var pos: Vector2 = t["pos"]
+		var ring := T.SHIELD_RADIUS + float(T.THREAT_R["bee"])
+		var way: Vector2 = t["way"]
+		var path := pos.distance_to(c) - ring
+		var ang := (pos - c).angle()
+		if int(t["leg"]) == 1:
+			path = pos.distance_to(way) + way.distance_to(c) - ring
+			ang = (way - c).angle()
+		var eta := path / float(t["speed"])
+		return [eta - 0.15, eta + 0.15, ang]  # the bees spread a little
+	if st != "in":
+		return []
+	match kind:
+		"laser":
+			var e := maxf(0.0, float(t["tele"]) - float(t["age"]))
+			return [e, e, ((t["emitter"] as Vector2) - c).angle()]
+		"burst":
+			var em: Vector2 = t["emitter"]
+			var muzzle := em + (c - em).normalized() * 30.0
+			var dist := muzzle.distance_to(c)
+			var travel := (dist - T.SHIELD_RADIUS - float(T.THREAT_R["bullet"])) \
+				/ (T.BULLET_SPEED * float(t["m"]) * clampf(dist / T.ARRIVAL_REF_DIST, 1.0, 1.4))
+			var start := maxf(0.0, float(t["tele"]) - float(t["age"]))
+			var left := T.BURST_SHOTS - int(t["shots"])
+			return [start + travel, start + travel + (left - 1) * T.BURST_GAP, (em - c).angle()]
+		"cloud":
+			var stop: Vector2 = t["emitter"]
+			var e := T.CLOUD_TELEGRAPH - float(t["act_t"])
+			if t["act"] == "drift":
+				e = absf(stop.x - (t["pos"] as Vector2).x) / maxf(absf((t["vel"] as Vector2).x), 1.0) + T.CLOUD_TELEGRAPH
+			return [maxf(0.0, e), maxf(0.0, e), (stop - c).angle()]
+		"arrows":
+			if int(t["shots"]) > 0:
+				return []  # its arrows are in the air: they count themselves
+			var base := maxf(0.0, float(t["tele"]) - float(t["age"]))
+			var a0 := _arrow(t, 0)
+			var a2 := _arrow(t, T.ARROW_SHOTS - 1)
+			var w0 := _ballistic(a0["pos"], a0["vel"], float(a0["g"]), float(a0["r"]), base)
+			var w2 := _ballistic(a2["pos"], a2["vel"], float(a2["g"]), float(a2["r"]), base + (T.ARROW_SHOTS - 1) * T.ARROW_GAP)
+			if w0.is_empty() or w2.is_empty():
+				return []
+			return [w0[0], w2[1], w0[2]]
+		"cat":
+			var spot: Vector2 = t["emitter"]
+			var wait := maxf(0.0, T.CAT_CROUCH - float(t["act_t"]))
+			if t["act"] == "throw":
+				spot = t["emitter2"]
+				wait = maxf(0.0, T.CAT_THROW_POSE - float(t["act_t"])) + T.CAT_BLINK + T.CAT_CROUCH
+			elif t["act"] == "gone":
+				spot = t["emitter2"]
+				wait = maxf(0.0, T.CAT_BLINK - float(t["act_t"])) + T.CAT_CROUCH
+			var dist := spot.distance_to(c)
+			var travel := (dist - 24.0 - T.SHIELD_RADIUS) / (T.SHURIKEN_SPEED * float(t["m"]) * clampf(dist / T.ARRIVAL_REF_DIST, 1.0, 1.4))
+			return [wait + travel, wait + travel, (spot - c).angle()]
+		"cannon":
+			var start: Vector2 = (t["emitter"] as Vector2) + Vector2.from_angle(float(t["aim"])) * 22.0
+			var g: float = t["g"]
+			return _ballistic(start, _lob(start, c, T.CANNON_FLIGHT / float(t["m"]), g), g, float(T.THREAT_R["ball"]),
+				maxf(0.0, float(t["tele"]) - float(t["age"])))
+		"monkey":
+			if t["act"] == "duck":
+				return []
+			var first := 0 if t["act"] == "pop" else 1
+			var wait := maxf(0.0, (T.MONKEY_POP if first == 0 else T.MONKEY_GAP) - float(t["act_t"]))
+			var nut := _coconut(t, first)
+			var w := _ballistic(nut["pos"], nut["vel"], float(nut["g"]), float(nut["r"]), wait)
+			if w.is_empty():
+				return []
+			return [w[0], float(w[1]) + (T.MONKEY_GAP if first == 0 else 0.0), w[2]]
+		"rockfall":
+			var m: float = t["m"]
+			var fall := sqrt(2.0 * (c.y - (t["pos"] as Vector2).y) / (T.ROCK_GRAVITY * m * m))
+			return [T.ROCK_WARN + fall, T.ROCK_WARN + fall + (T.ROCK_COUNT - 1) * T.ROCK_GAP, -PI / 2.0]
+		"dog", "bowl":
+			var side: float = t["side"]
+			var cross := T.DOG_CROSS if kind == "dog" else T.BOWL_CROSS
+			var ang := -cross if side > 0.0 else -PI + cross
+			var act: String = t["act"]
+			if act == "leap" or act == "hop":
+				return _ballistic(t["pos"], t["vel"], float(t["g"]), float(t["r"]), 0.0)
+			# Still on the ground: the time until it leaps (run, stop, crouch), then the very leap it will make
+			var pos: Vector2 = t["pos"]
+			var jump := T.DOG_LEAP_DIST if kind == "dog" else T.BOWL_HOP_DIST
+			var speed := maxf(absf((t["vel"] as Vector2).x), 1.0)
+			var e := maxf(0.0, absf(pos.x - c.x) - jump) / speed
+			if kind == "dog":
+				e += T.DOG_CROUCH + (T.DOG_STOP if act == "enter" else 0.0) \
+					- (float(t["act_t"]) if act == "bark" or act == "crouch" else 0.0)
+				if act == "bark":
+					e += T.DOG_STOP
+			else:
+				e += (T.BOWL_STOP if act == "enter" else 0.0) + (T.BOWL_STOP - float(t["act_t"]) if act == "rumble" else 0.0)
+			var from := Vector2(c.x + side * jump, pos.y)
+			var w := _ballistic(from, _leap(from, side, float(t["g"]), float(t["r"]), cross), float(t["g"]),
+				float(t["r"]), maxf(0.0, e))
+			return w if not w.is_empty() else [e, e, ang]
+		"plane":
+			var e := (float(t["rad"]) - T.SHIELD_RADIUS - float(t["r"])) / float(t["speed"])
+			return [e, e, float(t["phi0"]) + float(t["swerve_dir"]) * T.PLANE_SWERVE]
+		"boomerang":
+			if t["act"] == "back":
+				# Zipping back out: it comes in again from the other wall, at the same height, curving the other way
+				var start: Vector2 = t["start"]
+				var back := Vector2(2.0 * c.x - start.x, start.y) - c
+				var eb := maxf(0.0, T.BOOM_RETURN - float(t["act_t"])) \
+					+ (back.length() - T.SHIELD_RADIUS - float(t["r"])) / float(t["speed"])
+				return [eb, eb + 0.3, back.angle() - float(t["curve_dir"]) * T.BOOM_CURVE]
+			var e := (float(t["rad"]) - T.SHIELD_RADIUS - float(t["r"])) / float(t["speed"])
+			return [e, e, float(t["phi0"]) + float(t["curve_dir"]) * T.BOOM_CURVE]
+		"tesla":
+			return _straight(t["core"], t["vel"], float(t["r"]))
+		"rocket":
+			var pos: Vector2 = t["pos"]
+			var ring := T.SHIELD_RADIUS + float(t["r"])
+			var sp: float = t["speed"]
+			if t.has("way"):
+				var way: Vector2 = t["way"]
+				var e := pos.distance_to(way) / sp + _rocket_time(way.distance_to(c) - ring, sp, float(t["max"]))
+				return [e, e, (way - c).angle()]
+			var e2 := _rocket_time(pos.distance_to(c) - ring, sp, float(t["max"]))
+			return [e2, e2, (pos - c).angle()]
+		"homing":
+			if t["locked"]:
+				return _straight(t["pos"], t["vel"], float(t["r"]))
+			var eta := _homing_eta(t)
+			if not is_nan(float(t.get("join", NAN))):
+				# It's joining something else's landing: it comes in near that, a known angle
+				return [eta.x - 0.1, eta.y + 0.3, float(t["join"])]
+			# Where it lands depends on where the shield is (it goes round to the open side): a window in time with no
+			# fixed angle, so nothing else may land then (the 4th entry says "any angle")
+			return [eta.x - 0.1, eta.y + 0.3, 0.0, true]
+		"missile", "bullet", "shuriken":
+			if t.has("way"):
+				var pos: Vector2 = t["pos"]
+				var way: Vector2 = t["way"]
+				var sp := (t["vel"] as Vector2).length()
+				var e := (pos.distance_to(way) + way.distance_to(c) - T.SHIELD_RADIUS - float(t["r"])) / maxf(sp, 1.0)
+				return [e, e, (way - c).angle()]
+			return _straight(t["pos"], t["vel"], float(t["r"]))
+	if t.has("g"):
+		# Lobbed or falling: arrows, coconuts, snowballs, balloons, pies, rocks, cannon balls, grenades
+		var w := _ballistic(t["pos"], t["vel"], float(t["g"]), float(t["r"]), float(t.get("wait", 0.0)))
+		if kind == "grenade" and w.is_empty() and not t["bounced"]:
+			return _predict_hop(t)
+		if not w.is_empty() and t.has("pair"):
+			var p: Dictionary = t["pair"]
+			if p["state"] == "in" and not p.get("gone", false) and not p.get("dead", false):  # (its partner's own)
+				var w2 := _ballistic(p["pos"], p["vel"], float(p["g"]), float(p["r"]), float(p.get("wait", 0.0)))
+				if not w2.is_empty():
+					w[1] = maxf(float(w[1]), float(w2[1]))
+		return w
+	return []
+
+
+## A grenade that will land short: its lob to the ground, then the very hop _bounce_grenade will give it, to the ring.
+func _predict_hop(t: Dictionary) -> Array:
+	var pos: Vector2 = t["pos"]
+	var vel: Vector2 = t["vel"]
+	var g: float = t["g"]
+	var r: float = t["r"]
+	var h := 1.0 / 30.0
+	for i in 150:
+		vel.y += g * h
+		pos += vel * h
+		if pos.y >= _ground_y() - r:
+			pos.y = _ground_y() - r
+			var hop := _hop(pos, vel.length() * (1.0 - T.GRENADE_BOUNCE_LOSS), float(t["m"]), g)
+			return _ballistic(pos, hop, g, r, (i + 1) * h)
+	return []
+
+
+## A straight shot at constant speed: [eta, eta, angle], or [] if it isn't closing in.
+func _straight(pos: Vector2, vel: Vector2, r: float) -> Array:
+	var rel := pos - _center
+	var closing := -vel.dot(rel.normalized())
+	if closing < 20.0:
+		return []
+	var e := (rel.length() - T.SHIELD_RADIUS - r) / closing
+	return [e, e, rel.angle()]
+
+
+## Seconds for a rocket at speed sp, speeding up at ROCKET_ACCEL to at most top, to cover dist.
+func _rocket_time(dist: float, sp: float, top: float) -> float:
+	if dist <= 0.0:
+		return 0.0
+	var t_top := maxf(0.0, (top - sp) / T.ROCKET_ACCEL)
+	var d_top := sp * t_top + 0.5 * T.ROCKET_ACCEL * t_top * t_top
+	if dist <= d_top:
+		return (-sp + sqrt(sp * sp + 2.0 * T.ROCKET_ACCEL * dist)) / T.ROCKET_ACCEL
+	return t_top + (dist - d_top) / maxf(top, 1.0)
+
+
+## Where and when something under gravity g crosses the ring, stepping its flight (1/30 s steps, at most 5 s):
+## [eta, eta, angle] with `wait` added, or [] if it lands first.
+func _ballistic(pos: Vector2, vel: Vector2, g: float, r: float, wait: float) -> Array:
+	var ring := T.SHIELD_RADIUS + r
+	var h := 1.0 / 30.0
+	for i in 150:
+		vel.y += g * h
+		pos += vel * h
+		var rel := pos - _center
+		if rel.length() <= ring:
+			return [wait + (i + 1) * h, wait + (i + 1) * h, rel.angle()]
+		if pos.y > _ground_y():
+			return []
+	return []
 
 
 # ---------------------------------------------------------------- moving and colliding
@@ -1116,6 +1657,8 @@ func _update_threats(dt: float) -> void:
 			t["core"] = (t["core"] as Vector2) + vel * dt
 			var side := vel.normalized().orthogonal()
 			var wiggle := T.TESLA_AMP * sin(TAU * T.TESLA_FREQ * float(t["age"]) + float(t["phase"]))
+			# The zig-zag fades out over the last TESLA_FADE px (D-128), so it crosses the ring where it was aimed
+			wiggle *= clampf(((t["core"] as Vector2).distance_to(_center) - T.SHIELD_RADIUS) / T.TESLA_FADE, 0.0, 1.0)
 			t["pos"] = (t["core"] as Vector2) + side * wiggle
 		elif kind == "crate":
 			# Drifts straight down its line under the parachute, swaying less and less as it nears him, so it
@@ -1256,7 +1799,17 @@ func _steer_homing(t: Dictionary, dt: float) -> void:
 		t["vel"] = Vector2.from_angle(vel.angle() + whip) * vel.length()
 		return
 	var phi := (pos - _center).angle()
-	var to_go := angle_difference(phi, _homing_gap(phi, float(t["side"])))
+	var gap := _homing_gap(phi, float(t["side"]))
+	# Spacing (D-128): if something else will land about when it does, it comes in near that instead (within
+	# HOMING_JOIN of it, on its own side), so one shield position covers both. Checked every 0.2 s.
+	t["recheck"] = float(t.get("recheck", 0.0)) - dt
+	if float(t["recheck"]) <= 0.0:
+		t["recheck"] = 0.2
+		t["join"] = _homing_join(t)
+	var join: float = t.get("join", NAN)
+	if not is_nan(join):
+		gap = join
+	var to_go := angle_difference(phi, gap)
 	# Fly at him, turned off the straight line by up to HOMING_SWING in the direction that carries it round
 	var ease := clampf((d - T.HOMING_LOCK_DIST) / T.HOMING_FADE, 0.0, 1.0)
 	var swing := clampf(to_go * T.HOMING_GAIN, -T.HOMING_SWING, T.HOMING_SWING) * ease
@@ -1271,6 +1824,47 @@ func _steer_homing(t: Dictionary, dt: float) -> void:
 	var cur := vel.angle()
 	var turn := clampf(angle_difference(cur, want), -T.HOMING_TURN * dt, T.HOMING_TURN * dt)
 	t["vel"] = Vector2.from_angle(cur + turn) * vel.length()
+
+
+## Where this homing missile should come in to join the other things landing about when it would (within
+## the gap): as near its own angle as it can while within HOMING_JOIN of all of them (the middle of them if they're
+## spread wider than that). NAN: nothing else lands then, it goes round as usual.
+func _homing_join(t: Dictionary) -> float:
+	var eta := _homing_eta(t)
+	var e := (eta.x + eta.y) * 0.5
+	var lo := INF
+	var hi := -INF
+	var gap := _gap()
+	var arr := _arrivals()
+	for i in arr.size():
+		var a: Array = arr[i]
+		if not is_same(_arr_src[i], t) and a.size() <= 3 and float(a[1]) >= e - gap and float(a[0]) <= e + gap:
+			var ang := float(a[2])
+			if ang > PI / 2.0:
+				ang -= TAU  # the same continuous stretch the shield's aim uses
+			lo = minf(lo, ang)
+			hi = maxf(hi, ang)
+	if lo == INF:
+		return NAN
+	var phi := ((t["pos"] as Vector2) - _center).angle()
+	if phi > PI / 2.0:
+		phi -= TAU
+	var at := (lo + hi) * 0.5 if hi - lo > 2.0 * T.HOMING_JOIN else clampf(phi, hi - T.HOMING_JOIN, lo + T.HOMING_JOIN)
+	return clampf(at, -PI + T.SPAWN_EDGE_ANGLE, -T.SPAWN_EDGE_ANGLE)
+
+
+## When an unlocked homing missile will reach the ring: (soonest: straight in from here; likely: going round as it is
+## now, at its present closing speed, until it locks on at HOMING_LOCK_DIST, then straight in). Going round the shield
+## it closes slowly, so the straight-line guess alone is too early (D-128).
+func _homing_eta(t: Dictionary) -> Vector2:
+	var rel := (t["pos"] as Vector2) - _center
+	var d := rel.length()
+	var v := maxf((t["vel"] as Vector2).length(), 1.0)
+	var ring := T.SHIELD_RADIUS + float(t["r"])
+	var soonest := maxf(0.0, d - ring) / v
+	var closing := clampf(-(t["vel"] as Vector2).dot(rel / maxf(d, 1.0)), v * cos(T.HOMING_SWING), v)
+	var likely := maxf(0.0, d - T.HOMING_LOCK_DIST) / closing + maxf(0.0, minf(d, T.HOMING_LOCK_DIST) - ring) / v
+	return Vector2(soonest, maxf(soonest, likely))
 
 
 ## The angle (from the shield centre) the homing missile wants to come in from: where it already is if the shield
@@ -1301,23 +1895,26 @@ func _bounce_grenade(t: Dictionary) -> bool:
 	pos.y = _ground_y() - float(t["r"])
 	t["pos"] = pos
 	var speed := (t["vel"] as Vector2).length() * (1.0 - T.GRENADE_BOUNCE_LOSS)
-	# Of the hop times we allow (long enough to react to), take the one whose launch speed is closest to the
-	# speed it kept: it looks like a real bounce and always lands on him
-	var m: float = t["m"]
-	var best := Vector2.ZERO
-	var best_err := INF
-	for i in 9:
-		var secs := lerpf(T.GRENADE_HOP_T_MIN, T.GRENADE_HOP_T_MAX, i / 8.0) / m
-		var v := _lob(pos, _center, secs, float(t["g"]))
-		var err := absf(v.length() - speed)
-		if err < best_err:
-			best = v
-			best_err = err
-	t["vel"] = best
+	t["vel"] = _hop(pos, speed, float(t["m"]), float(t["g"]))
 	for i in 4:  # a puff of dirt
 		var a := -PI / 2.0 + (i - 1.5) * 0.5
 		_sparks.append({"pos": pos + Vector2(0, 10), "age": 0.0, "col": Config.color("muted"), "ang": a})
 	return false
+
+
+## A bounced grenade's hop at him: of the hop times allowed (long enough to react to), the one whose launch speed is
+## closest to the speed it kept, so it looks like a real bounce and always lands on him.
+func _hop(pos: Vector2, speed: float, m: float, g: float) -> Vector2:
+	var best := Vector2.ZERO
+	var best_err := INF
+	for i in 9:
+		var secs := lerpf(T.GRENADE_HOP_T_MIN, T.GRENADE_HOP_T_MAX, i / 8.0) / m
+		var v := _lob(pos, _center, secs, g)
+		var err := absf(v.length() - speed)
+		if err < best_err:
+			best = v
+			best_err = err
+	return best
 
 
 ## A grenade going off harmlessly (blocked, or fizzled): a ring of fire-coloured sparks.
@@ -1336,6 +1933,8 @@ func _update_burst(t: Dictionary, dt: float) -> bool:
 		t["emitter"] = boss.position + (t["follow"] as Vector2)  # a boss's chin gun moves with the boss
 	if t["state"] == "spent":
 		return t["shot_age"] >= T.BURST_FADE
+	if int(t["shots"]) == 0 and _hold_fire(t, dt):
+		return false  # spacing (D-128): the glint holds on, dimmed, a moment longer
 	if t["age"] < t["tele"]:
 		return false
 	# Shots are timed from the end of the glint, so a slow frame fires late shots now instead of skipping them
@@ -1368,6 +1967,8 @@ func _update_archer(t: Dictionary, dt: float) -> bool:
 	t["shot_age"] += dt
 	if t["state"] == "spent":
 		return t["shot_age"] >= T.ARROW_BOW_FADE
+	if int(t["shots"]) == 0 and _hold_fire(t, dt):
+		return false  # spacing (D-128): the bow stays drawn, its glint dimmed, a moment longer
 	if t["age"] < t["tele"]:
 		return false
 	# Timed from the end of the glint, so a slow frame looses late arrows now instead of skipping them
@@ -1534,11 +2135,20 @@ func _dog_knock(t: Dictionary) -> void:
 
 ## The ninja cat: crouches at its spot (the warning), throws a shuriken, holds the pose, vanishes in a puff, pops up
 ## at its second spot and does it again, then vanishes for good. Only the shurikens collide. True when it's gone.
+## Spacing (D-128): it never waits, crouched. Its second spot is picked as it pops up, clear of what's coming then
+## (_cat_spot); if its throw would still land with something it must give way to, it hops instead, once a throw.
 func _update_cat(t: Dictionary, dt: float) -> bool:
 	t["act_t"] += dt
 	match t["act"]:
 		"crouch":
-			if float(t["act_t"]) >= T.CAT_CROUCH:
+			if float(t["act_t"]) >= T.CAT_CROUCH and not t.get("moved", false) \
+					and not _find_clash(t, _predict(t), true).is_empty():
+				_cat_hop(t, _cat_spot(t, _unwrap(((t["emitter"] as Vector2) - _center).angle())))
+				t["moved"] = true
+				t["armed"] = true  # it gave way once: committed now, everything else gives way to it
+				t["held"] = T.HOLD_MAX
+				spacing_moved += 1
+			elif float(t["act_t"]) >= T.CAT_CROUCH:
 				var fan: Array[Dictionary] = []
 				for k in 3:  # a tight fan of three stars
 					fan.append(_shuriken(t, k - 1))
@@ -1559,12 +2169,69 @@ func _update_cat(t: Dictionary, dt: float) -> bool:
 				t["act_t"] = 0.0
 		"gone":
 			if float(t["act_t"]) >= T.CAT_BLINK and _fan_done(t["fan"]):
+				# Its second spot, picked now (emitter2 was only a first guess): clear of whatever is coming by now
+				var first := _unwrap(((t["emitter"] as Vector2) - _center).angle())
 				t["emitter"] = t["emitter2"]
-				t["pos"] = t["emitter2"]
-				_puff(t["emitter"])
 				t["act"] = "crouch"
 				t["act_t"] = 0.0
+				t["held"] = 0.0
+				t["moved"] = false
+				t["armed"] = false
+				if not _find_clash(t, _predict(t), false).is_empty():
+					t["emitter"] = _cat_spot(t, first)
+					spacing_moved += 1
+				t["pos"] = t["emitter"]
+				_puff(t["emitter"])
+				_arr_ok = false
 	return false
+
+
+## A ninja cat vanishes in a puff and pops up at `spot`, its crouch starting again (a full warning there).
+func _cat_hop(t: Dictionary, spot: Vector2) -> void:
+	_puff(t["emitter"])
+	t["emitter"] = spot
+	t["pos"] = spot
+	t["act_t"] = 0.0
+	_puff(spot)
+	_arr_ok = false
+
+
+## Where a crouching ninja cat (t, its crouch just starting) should pop up, CAT_HOP_MIN..CAT_HOP_MAX round from angle
+## `from` either way (SPACING_TRIES tries): the first spot whose throw lands clear of every other arrival; failing that,
+## within SAFE_SPAN of what it clashes with (one shield covers both), or the last spot tried if that's only a homing
+## missile (it goes round to the open side on its own). Leaves t as it was.
+func _cat_spot(t: Dictionary, from: float) -> Vector2:
+	var lo := -PI + T.SPAWN_EDGE_ANGLE
+	var hi := -T.SPAWN_EDGE_ANGLE
+	var was: Vector2 = t["emitter"]
+	var was_t: float = t["act_t"]
+	t["act_t"] = 0.0
+	var spot := was
+	var to := NAN
+	for i in T.SPACING_TRIES:
+		var hop := rng.randf_range(T.CAT_HOP_MIN, T.CAT_HOP_MAX)
+		var s := 1.0 if rng.randf() < 0.5 else -1.0
+		var a := from + s * hop
+		if a < lo or a > hi:
+			a = from - s * hop  # no room that way: round the other way
+		spot = _cat_point(clampf(a, lo, hi))
+		t["emitter"] = spot
+		var c := _find_clash(t, _predict(t), false)
+		if c.is_empty():
+			break
+		if c.size() == 3 and is_nan(to):
+			to = _unwrap(float(c[2]))
+		if i == T.SPACING_TRIES - 1 and not is_nan(to):
+			spot = _cat_point(clampf(to + rng.randf_range(-0.4, 0.4) * T.SAFE_SPAN, lo, hi))
+	t["emitter"] = was
+	t["act_t"] = was_t
+	return spot
+
+
+## The spot a ninja cat sits at in direction `a` from the shield centre: inside the edge, below the HUD.
+func _cat_point(a: float) -> Vector2:
+	var dir := Vector2.from_angle(a)
+	return _center + dir * _edge_dist(dir, T.CAT_INSET, T.CAT_TOP_PAD)
 
 
 ## One star of a throw: k = -1, 0, 1 across the fan. The fan is set where it matters, at the shield: star k is aimed
@@ -1636,6 +2303,8 @@ func _update_cannon(t: Dictionary, dt: float) -> bool:
 	t["shot_age"] += dt
 	if t["state"] == "spent":
 		return t["shot_age"] >= T.CANNON_FADE
+	if _hold_fire(t, dt):
+		return false  # spacing (D-128): the fuse fizzes, dimmed, a moment longer
 	if t["age"] < t["tele"]:
 		return false
 	var m: float = t["m"]
@@ -1950,7 +2619,9 @@ func _update_monkey(t: Dictionary, dt: float) -> bool:
 	t["act_t"] += dt
 	match t["act"]:
 		"pop":
-			if float(t["act_t"]) >= T.MONKEY_POP:
+			if _hold_fire(t, dt):
+				pass  # spacing (D-128): it waits, coconut raised, a moment longer
+			elif float(t["act_t"]) >= T.MONKEY_POP:
 				_born.append(_coconut(t, 0))
 				t["act"] = "throw"
 				t["act_t"] = 0.0
@@ -2114,7 +2785,9 @@ func _update_cloud(t: Dictionary, dt: float) -> bool:
 				Audio.sfx("click", 0.5, -8.0)  # a far-off rumble
 			t["pos"] = pos
 		"tele":
-			if float(t["act_t"]) >= T.CLOUD_TELEGRAPH:
+			if _hold_fire(t, dt):
+				pass  # spacing (D-128): it waits, dimmed, a moment longer, then flashes out its last
+			elif float(t["act_t"]) >= T.CLOUD_TELEGRAPH:
 				var to_cloud := (stop - _center).normalized()
 				t["act"] = "bolt"
 				t["act_t"] = 0.0
@@ -2240,8 +2913,8 @@ func _update_laser(t: Dictionary, dt: float) -> bool:
 	if t["state"] == "in":
 		if t.has("follow") and boss.active:
 			t["emitter"] = boss.position + (t["follow"] as Vector2)  # a boss's eye laser moves with the boss
-		if t["age"] < t["tele"]:
-			return false
+		if _hold_fire(t, dt) or t["age"] < t["tele"]:
+			return false  # (spacing, D-128: held, its line dashed and dimmed, until it may fire)
 		# Fire (D-106): it resolves instantly against where the shield faces right now
 		var emitter: Vector2 = t["emitter"]
 		var to_emitter := (emitter - _center).normalized()
@@ -2270,6 +2943,7 @@ func _update_laser(t: Dictionary, dt: float) -> bool:
 func _on_block(at: Vector2, base: int, boing: bool = false) -> void:
 	if not running:
 		return
+	_remember_landing(at)
 	blocked += 1
 	streak += 1
 	best_streak = maxi(best_streak, streak)
@@ -2528,14 +3202,16 @@ func _draw_laser(t: Dictionary) -> void:
 	var em: Vector2 = t["emitter"]
 	var col := Config.color("laser")
 	if t["state"] == "in":
-		# The telegraph: a pulsing dashed line showing exactly where the beam will go, and a charging emitter
-		if float(t["tele"]) - float(t["age"]) <= 0.2:
+		# The telegraph: a pulsing dashed line showing exactly where the beam will go, and a charging emitter. Held
+		# for spacing (D-128) the line dims and stops pulsing; it only turns solid in its true last 0.2 s
+		if t.get("holding", false):
+			fx.draw_dashed_line(em, _center, Color(col, 0.3), 4.0, 14.0)
+		elif float(t["tele"]) - float(t["age"]) <= 0.2:
 			fx.draw_line(em, _center, col, 6.0)  # about to fire: solid, full strength
 		else:
 			var a := 0.55 + 0.45 * (0.5 + 0.5 * sin(TAU * 10.0 * float(t["age"])))
 			fx.draw_dashed_line(em, _center, Color(col, a), 5.0, 14.0)
-		var charge := clampf(float(t["age"]) / float(t["tele"]), 0.0, 1.0)
-		fx.draw_circle(em, 6.0 + 14.0 * charge, Color(col, 0.25))
+		fx.draw_circle(em, 6.0 + 14.0 * _glint(t), Color(col, 0.25))
 	else:
 		var k := 1.0 - float(t["beam_age"]) / T.LASER_BEAM_TIME
 		var hit: Vector2 = t["hit_at"]
@@ -2622,10 +3298,18 @@ func _draw_gunner(t: Dictionary) -> void:
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+## How far an emitter's warning glint has grown (0..1). Held for spacing (D-128) it dims right down and stays so; let
+## go, it flares up again through the last of the warning, so its brightest always means "fires now".
+func _glint(t: Dictionary) -> float:
+	if t.get("holding", false):
+		return 0.15
+	return clampf(float(t["age"]) / float(t["tele"]), 0.0, 1.0)
+
+
 func _gun_light(t: Dictionary, tip: Vector2) -> void:
 	# In the gun's transform: the white-hot glint growing at the muzzle through the warning, then a flash per shot
 	if t["state"] == "in" and float(t["age"]) < float(t["tele"]):
-		var k := float(t["age"]) / float(t["tele"])
+		var k := _glint(t)
 		var s := 5.0 + 13.0 * k * (0.7 + 0.3 * _flicker(t))
 		fx.draw_rect(Rect2(tip - Vector2(s + 5.0, s + 5.0), Vector2(s + 5.0, s + 5.0) * 2.0), Color(Config.color("fire"), 0.3))
 		fx.draw_rect(Rect2(tip - Vector2(s, 2), Vector2(s * 2.0, 4)), Color.WHITE)
@@ -2732,7 +3416,7 @@ func _draw_archer(t: Dictionary) -> void:
 		if t["fire"]:
 			_flame(Vector2(26, 0), _flicker(t))  # a fire volley: the nocked arrow is already alight
 	if t["state"] == "in" and float(t["age"]) < float(t["tele"]):
-		var k := float(t["age"]) / float(t["tele"])
+		var k := _glint(t)
 		var tip := Vector2(30, 0)
 		var sz := 4.0 + 11.0 * k * (0.7 + 0.3 * _flicker(t))
 		fx.draw_rect(Rect2(tip - Vector2(sz + 5.0, sz + 5.0), Vector2(sz + 5.0, sz + 5.0) * 2.0), Color(Config.color("fire"), 0.3))
@@ -2918,7 +3602,7 @@ func _draw_cannon(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(12, -12, 3, 24), edge)  # and of the muzzle ring
 	if t["state"] == "in":
 		# The fuse at the back, fizzing brighter as the BOOM nears
-		var k := clampf(float(t["age"]) / float(t["tele"]), 0.0, 1.0)
+		var k := _glint(t)
 		var tip := Vector2(-30, -16)
 		var sz := 4.0 + 8.0 * k * (0.6 + 0.4 * _flicker(t))
 		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(Config.color("fire"), 0.3))
@@ -3132,10 +3816,11 @@ func _draw_cloud(t: Dictionary) -> void:
 		a = 1.0 - clampf((float(t["act_t"]) - T.BOLT_TIME) / T.CLOUD_FADE, 0.0, 1.0)
 	elif act == "tele":
 		var k := float(t["act_t"]) / T.CLOUD_TELEGRAPH
-		if fposmod(float(t["act_t"]) * (3.0 + 9.0 * k), 1.0) < 0.3:
+		var held: bool = t.get("holding", false)  # held for spacing (D-128): no flashing, the preview dimmed
+		if not held and fposmod(float(t["act_t"]) * (3.0 + 9.0 * k), 1.0) < 0.3:
 			fill = Config.color("text")  # the flash
 		var zig: PackedVector2Array = t["zig"]
-		var col := Color(Config.color("bolt"), 0.3 + 0.4 * k)
+		var col := Color(Config.color("bolt"), 0.15 if held else 0.3 + 0.4 * k)
 		for i in zig.size() - 1:
 			fx.draw_dashed_line(zig[i], zig[i + 1], col, 3.0, 10.0)
 	for r: Rect2 in CLOUD_SHAPE:

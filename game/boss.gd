@@ -36,6 +36,8 @@ const CRAB_STALKS := [Rect2(-22, -54, 6, 24), Rect2(16, -54, 6, 24)]
 const CRAB_LEGS := [Rect2(-58, 16, 8, 26), Rect2(-40, 20, 8, 26), Rect2(32, 20, 8, 26), Rect2(50, 16, 8, 26)]
 
 var spawner: Callable  # gameplay's spawn(kind, angle, dist): how it fires
+var clear_check: Callable  # gameplay's arrival spacing (D-128): may these planned shots go now?
+var rng := RandomNumberGenerator.new()  # gameplay's own, shared: a run (and a bot run from --seed) replays exactly
 var active := false
 var kind := ""  # "heli" or "crab"
 var fight := 0  # 1 for the first fight of the run, 2 for the second...
@@ -58,6 +60,8 @@ var _bits: Array[Dictionary] = []  # its own sparks, smoke, bolts and nuts: {pos
 var _pattern: Array = []
 var _side := 1.0  # which side the next side shot goes out to (they alternate)
 var _had_bits := false
+var _planned: Array = []  # the next attack, worked out once (so a held one doesn't change): [[what, offset, way]]
+var _held := 0.0
 
 
 ## Where it fights: the screen, the shield centre, and the line it hovers on (BOSS_Y under the HUD line).
@@ -86,6 +90,8 @@ func begin(n: int) -> void:
 	hp = max_hp
 	_fire_in = 0.6
 	_shots = 0
+	_planned = []
+	_held = 0.0
 	time_left = T.BOSS_TIME
 	act = "enter"
 	act_t = 0.0
@@ -107,10 +113,13 @@ func hit_radius() -> float:
 	return T.BOSS_HIT_R
 
 
-## After CONTINUE: hold its fire for the grace, and give back the time.
+## After CONTINUE: hold its fire for the grace, and give back the time. An attack it was holding back (spacing) is
+## dropped: it plans afresh after the grace.
 func hold(secs: float) -> void:
 	_fire_in = maxf(_fire_in, secs)
 	time_left += secs
+	_planned = []
+	_held = 0.0
 
 
 ## The damage one attack does if it's blocked and comes back.
@@ -177,8 +186,15 @@ func update(dt: float, real_dt: float) -> void:
 			position = _home + Vector2(sway, sin(_clock * 2.3) * 6.0)
 			_fire_in -= dt
 			if _fire_in <= 0.0:
-				_attack()
-				_fire_in = _gap
+				if _planned.is_empty():
+					_planned = _plan()
+				if _held < T.HOLD_MAX and clear_check.is_valid() and not clear_check.call(_planned):
+					_held += dt  # spacing (D-128): its shots would land with something out of reach: a moment later
+				else:
+					_attack(_planned)
+					_planned = []
+					_held = 0.0
+					_fire_in = _gap
 			if hp < max_hp * 0.4:
 				_smoke(real_dt)  # badly hurt: it trails smoke
 			if time_left <= 0.0:
@@ -198,7 +214,7 @@ func update(dt: float, real_dt: float) -> void:
 			if gone or act_t >= 4.0:
 				act = "done"
 		"explode":
-			position = _from + Vector2(randf_range(-4, 4), randf_range(-4, 4))  # shuddering apart
+			position = _from + Vector2(rng.randf_range(-4, 4), rng.randf_range(-4, 4))  # shuddering apart
 			_smoke_in -= dt
 			if _smoke_in <= 0.0:
 				_smoke_in = 0.12
@@ -208,34 +224,48 @@ func update(dt: float, real_dt: float) -> void:
 	queue_redraw()
 
 
-## One attack from its pattern, from its own guns: the helicopter's missile pods, chin gun and (homing) pods, the
-## crab's claws and eyes. Side shots go out to alternating sides first.
-func _attack() -> void:
+## The next attack from its pattern, as shots [what, gun offset from its middle, turning point (INF: none)]: the
+## helicopter's missile pods, chin gun and (homing) pods, the crab's claws and eyes. Side shots go out to alternating
+## sides first, to a turning point 50-70 deg off overhead.
+func _plan() -> Array:
 	var attack: String = _pattern[_shots % _pattern.size()]
-	_shots += 1
-	var pod := Vector2(-20.0 if _shots % 2 == 0 else 18.0, 32.0)  # helicopter: alternate pods
-	var claw := Vector2(100.0 if _shots % 2 == 0 else -100.0, 0.0)  # crab: alternate claws
+	var n := _shots + 1
+	var pod := Vector2(-20.0 if n % 2 == 0 else 18.0, 32.0)  # helicopter: alternate pods
+	var claw := Vector2(100.0 if n % 2 == 0 else -100.0, 0.0)  # crab: alternate claws
+	var none := Vector2.INF
 	match attack:
 		"missile":
-			_fire("missile", pod)
+			return [["missile", pod, none]]
 		"twin_missile":
-			_fire("missile", Vector2(-20, 32))
-			_fire("missile", Vector2(18, 32))
+			return [["missile", Vector2(-20, 32), none], ["missile", Vector2(18, 32), none]]
 		"side_missile":
-			_fire_side("missile", Vector2(_side * 20.0, 32.0))
+			return [["missile", Vector2(_side * 20.0, 32.0), _side_way()]]
 		"burst":
-			_fire("burst", Vector2(_face() * 60.0, 18.0))
+			return [["burst", Vector2(_face() * 60.0, 18.0), none]]
 		"homing":
-			_fire("homing", pod if kind == "heli" else claw)
+			return [["homing", pod if kind == "heli" else claw, none]]
 		"rocket":
-			_fire("rocket", claw)
+			return [["rocket", claw, none]]
 		"twin_rocket":
-			_fire("rocket", Vector2(-100, 0))
-			_fire("rocket", Vector2(100, 0))
+			return [["rocket", Vector2(-100, 0), none], ["rocket", Vector2(100, 0), none]]
 		"side_rocket":
-			_fire_side("rocket", Vector2(_side * 100.0, 0.0))
+			return [["rocket", Vector2(_side * 100.0, 0.0), _side_way()]]
 		"laser":
-			_fire("laser", Vector2(-19.0 if _shots % 2 == 0 else 19.0, -58.0))
+			return [["laser", Vector2(-19.0 if n % 2 == 0 else 19.0, -58.0), none]]
+	return []
+
+
+## Fires a planned attack.
+func _attack(shots: Array) -> void:
+	_shots += 1
+	var side_shot := false
+	for shot: Array in shots:
+		var t := _fire(shot[0], shot[1])
+		if shot[2] != Vector2.INF:
+			t["way"] = shot[2]
+			side_shot = true
+	if side_shot:
+		_side = -_side
 
 
 ## Fires from a gun at `offset` from its middle. Returns the new threat, marked as the boss's (when it's beaten, its
@@ -250,15 +280,13 @@ func _fire(what: String, offset: Vector2) -> Dictionary:
 	return t
 
 
-## A side shot: it flies out to a turning point 50-70 deg off overhead on one side (the sides alternate), then curves
-## in at him from there (gameplay steers it: _steer_way).
-func _fire_side(what: String, offset: Vector2) -> void:
-	var off := randf_range(T.BOSS_SIDE_MIN, T.BOSS_SIDE_MAX)
+## A side shot's turning point, 50-70 deg off overhead on the current side: it flies out there, then curves in at him
+## (gameplay steers it: _steer_way).
+func _side_way() -> Vector2:
+	var off := rng.randf_range(T.BOSS_SIDE_MIN, T.BOSS_SIDE_MAX)
 	var way := _center + Vector2.from_angle(-PI / 2.0 + _side * off) * T.BOSS_WAY_DIST
 	way.x = clampf(way.x, _rect.position.x + 40.0, _rect.end.x - 40.0)  # on screen, so it's always in sight
-	var t := _fire(what, offset)
-	t["way"] = way
-	_side = -_side
+	return way
 
 
 func _face() -> float:
@@ -269,18 +297,18 @@ func _smoke(dt: float) -> void:
 	_smoke_in -= dt
 	if _smoke_in <= 0.0:
 		_smoke_in = 0.25
-		var at := position + (Vector2(-100.0 * _face(), -12.0) if kind == "heli" else Vector2(randf_range(-40.0, 40.0), -20.0))
+		var at := position + (Vector2(-100.0 * _face(), -12.0) if kind == "heli" else Vector2(rng.randf_range(-40.0, 40.0), -20.0))
 		_bits.append({"pos": at, "vel": Vector2(0, -40), "age": 0.0, "life": 0.7, "type": 2, "rot": 0.0, "spin": 0.0})
 
 
 ## Falling apart: a puff of smoke somewhere on it, and bolts and nuts flying off under gravity.
 func _burst_apart() -> void:
-	var at := position + Vector2(randf_range(-80, 80), randf_range(-30, 30))
+	var at := position + Vector2(rng.randf_range(-80, 80), rng.randf_range(-30, 30))
 	_bits.append({"pos": at, "vel": Vector2(0, -30), "age": 0.0, "life": 0.6, "type": 2, "rot": 0.0, "spin": 0.0})
 	for k in 3:
-		_bits.append({"pos": at, "vel": Vector2(randf_range(-260, 260), randf_range(-380, -120)), "age": 0.0,
-			"life": 1.6, "type": k % 2, "rot": randf() * TAU, "spin": randf_range(-10, 10)})
-	Audio.sfx("click", randf_range(0.3, 0.5))
+		_bits.append({"pos": at, "vel": Vector2(rng.randf_range(-260, 260), rng.randf_range(-380, -120)), "age": 0.0,
+			"life": 1.6, "type": k % 2, "rot": rng.randf() * TAU, "spin": rng.randf_range(-10, 10)})
+	Audio.sfx("click", rng.randf_range(0.3, 0.5))
 
 
 func _update_bits(dt: float) -> void:

@@ -236,6 +236,7 @@ func _ready() -> void:
 	await more(g)
 	await round_a(g)
 	await round_b(g)
+	await fairness(g)
 	# The rest of the run (pause, game over, continue) is the template flow: keep the sky quiet for it
 	g.auto_spawn = false
 	g.clear_threats()
@@ -360,7 +361,7 @@ func animals(g: Node) -> void:
 	# Dog at the speed cap: from its first pixel on screen to meeting the shield ring must still be >= 0.9 s (the
 	# bark stop and the crouch don't speed up). Counted in game time (frame steps are capped like the game's).
 	var wave_was: int = g.wave
-	g.wave = 30
+	g.wave = 40  # (the late speed cap, D-129: reached about wave 35)
 	g.aim_at(c + Vector2(-300, -140))  # low on the left, so it's blocked where it crosses
 	var dogw: Dictionary = g.spawn("dog", deg_to_rad(-170.0))
 	var game_t := 0.0
@@ -381,7 +382,7 @@ func animals(g: Node) -> void:
 	var warn_ok: bool = seen_t >= 0.0 and warn >= 0.9 and dogw.has("block_ang")
 	print("PASS dog-warning-cap" if warn_ok else "FAIL dog-warning-cap",
 		"  %.2f s from its first pixel to the ring at the speed cap (x%.1f), must be >= 0.90"
-		% [warn, T.SPEED_CAP])
+		% [warn, T.SPEED_CAP_LATE])
 	while g.threats.has(dogw):
 		await wait(0.05)
 	# Dog, keyboard: shield straight up, then hold the arrow key toward the dog (keys stop at the spawn band)
@@ -1295,6 +1296,170 @@ func round_b(g: Node) -> void:
 	g.power.clear()
 	g.clear_threats()
 	g.hp = 3
+
+
+## F7 (D-128): arrival spacing and the Tesla bolt's reach.
+func fairness(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	g.power.clear()
+	# Two missiles scripted to land at the same moment from opposite sides (-160 and -20 deg, far beyond one shield):
+	# the second goes through the spacing, so it's held (or moved) and both can be blocked
+	var probe: Dictionary = g._build("missile", deg_to_rad(-20.0), -1.0)
+	var m1: Dictionary = g.spawn("missile", deg_to_rad(-160.0), probe["pos"].distance_to(c))
+	var w1: Array = g._predict(m1)
+	var w_probe: Array = g._predict(probe)
+	var m2: Dictionary = {}
+	var held := 0.0
+	while m2.is_empty() and held < 3.0:
+		m2 = g.spawn_spaced("missile", deg_to_rad(-20.0), get_process_delta_time())
+		if m2.is_empty():
+			await get_tree().process_frame
+			held += get_process_delta_time()
+	var w1b: Array = g._predict(m1)
+	var w2: Array = g._predict(m2)
+	var apart := absf(float(w2[0]) - float(w1b[0]))
+	var spread := rad_to_deg(absf(angle_difference(float(w2[2]), float(w1b[2]))))
+	var spaced: bool = apart >= T.ARRIVAL_GAP - 0.05 or spread <= rad_to_deg(T.SAFE_SPAN)
+	# ...and played out by a simple player (nearest first), both are blocked
+	var b0: int = g.blocked
+	var waited := 0.0
+	while not g.threats.is_empty() and waited < 6.0:
+		var near := nearest_in(g)
+		if not near.is_empty():
+			g.aim_at(near["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var spacing_ok: bool = absf(float(w1[0]) - float(w_probe[0])) < 0.1 and spaced and g.blocked - b0 == 2 and g.hp == 3
+	print("PASS spacing" if spacing_ok else "FAIL spacing",
+		"  scripted to land together (%.2f s vs %.2f s); second held %.2f s: lands %.2f s apart, %.0f deg apart; blocks %d"
+		% [w1[0], w_probe[0], held, apart, spread, g.blocked - b0])
+	# A Tesla bolt sent in at the lowest angle on either side crosses the ring inside the reachable band (its zig-zag
+	# fades out near the shield): the shield at the keys' limit on that side blocks it
+	var reach_ok := true
+	var angs := []
+	for a: float in [-16.0, -164.0]:
+		g.clear_threats()
+		g.aim_at(c + Vector2.from_angle(deg_to_rad(a)) * 300.0)
+		var bolt: Dictionary = g.spawn("tesla", deg_to_rad(a))
+		waited = 0.0
+		while bolt["state"] == "in" and g.threats.has(bolt) and waited < 6.0:
+			await get_tree().process_frame
+			waited += get_process_delta_time()
+		var crossed := rad_to_deg(bolt.get("block_ang", NAN))
+		angs.append(roundi(crossed))
+		reach_ok = reach_ok and not is_nan(crossed) and crossed <= -rad_to_deg(T.SPAWN_EDGE_ANGLE) + 2.0 \
+			and crossed >= -180.0 + rad_to_deg(T.SPAWN_EDGE_ANGLE) - 2.0
+	print("PASS tesla-reach" if reach_ok and g.hp == 3 else "FAIL tesla-reach",
+		"  sent in at -16 and -164 deg, crossed the ring at %s deg (band -165..-15)" % str(angs))
+	var wave_was: int = g.wave
+	g.wave = 5
+	# An instant shot never fires just after a block far round the ring: a laser due in 0.3 s at -25 deg and a
+	# missile landing in 0.72 s at -150 deg. The laser holds, its line dashed (dimmed), until the gap after the
+	# missile's block has nearly passed (or it moves within reach of it), then plays out its last HOLD_LEAD: a player
+	# with no reaction time (the bot's "perfect": the finger turns at 30 rad/s, the shield's own smoothing) blocks both
+	# Twice: a fresh laser (it may move within reach of the missile instead), then one that has already moved once
+	# (it can't again, so it must wait out the gap after the block)
+	var b1 := 0
+	var clock := 0.0
+	var inst_ok := true
+	var inst_txt := []
+	for pinned: bool in [false, true]:
+		g.clear_threats()
+		b1 = g.blocked
+		var mis: Dictionary = g.spawn("missile", deg_to_rad(-150.0), 600.0)
+		var dm: float = T.SHIELD_RADIUS + float(mis["r"]) + mis["vel"].length() * 0.72
+		mis["pos"] = c + Vector2.from_angle(deg_to_rad(-150.0)) * dm
+		mis["d_prev"] = dm
+		var las: Dictionary = g.spawn("laser", deg_to_rad(-25.0))
+		las["tele"] = 0.3
+		las["moved"] = pinned
+		clock = 0.0
+		var landed_at := -1.0
+		var fired_at := -1.0
+		var solid_held := false
+		var shot_held := pinned
+		while (las["state"] == "in" or mis["state"] == "in") and clock < 4.0:
+			instant_player(g, get_process_delta_time())
+			if not shot_held and las.get("holding", false) and float(las.get("held", 0.0)) > 0.25:
+				await shot("6z_laser_held")  # its line dashed and dimmed while it waits (no "fires now" look)
+				shot_held = true
+			await get_tree().process_frame
+			clock += minf(get_process_delta_time(), 1.0 / 30.0)
+			if landed_at < 0.0 and mis["state"] != "in":
+				landed_at = clock
+			if fired_at < 0.0 and las["state"] != "in":
+				fired_at = clock
+			solid_held = solid_held or (las.get("holding", false) and float(las["tele"]) - float(las["age"]) <= 0.2)
+		var after := fired_at - landed_at
+		var round_from := rad_to_deg(absf(angle_difference(((las["emitter"] as Vector2) - c).angle(), deg_to_rad(-150.0))))
+		inst_ok = inst_ok and g.blocked - b1 == 2 and g.hp == 3 and las.get("blocked", false) and landed_at > 0.0 \
+			and (after >= T.ARRIVAL_GAP - 0.05 or (not pinned and round_from <= rad_to_deg(T.SAFE_SPAN))) \
+			and not solid_held and float(las.get("held", 0.0)) > 0.0
+		inst_txt.append("%s: missile blocked at %.2f s, laser fired %.2f s later %.0f deg round from it, held %.2f s, dashed %s, blocks %d"
+			% ["fresh" if not pinned else "moved once", landed_at, after, round_from, float(las.get("held", 0.0)),
+			not solid_held, g.blocked - b1])
+	print("PASS laser-after-block" if inst_ok else "FAIL laser-after-block",
+		"  %s (gap %.2f, span %.0f)" % [" | ".join(inst_txt), T.ARRIVAL_GAP, rad_to_deg(T.SAFE_SPAN)])
+	# Two emitters never wait for each other: two lasers due together at -25 and -155 deg. The one listed first goes
+	# on time; the other gives way to it (not both held to HOLD_MAX and then fired together)
+	g.clear_threats()
+	b1 = g.blocked
+	var la: Dictionary = g.spawn("laser", deg_to_rad(-25.0))
+	var lb: Dictionary = g.spawn("laser", deg_to_rad(-155.0))
+	la["tele"] = 0.8
+	lb["tele"] = 0.8
+	clock = 0.0
+	var fa := -1.0
+	var fb := -1.0
+	while (la["state"] == "in" or lb["state"] == "in") and clock < 4.0:
+		instant_player(g, get_process_delta_time())
+		await get_tree().process_frame
+		clock += minf(get_process_delta_time(), 1.0 / 30.0)
+		if fa < 0.0 and la["state"] != "in":
+			fa = clock
+		if fb < 0.0 and lb["state"] != "in":
+			fb = clock
+	var rank_ok: bool = g.blocked - b1 == 2 and g.hp == 3 and absf(fa - 0.8) < 0.05 and fb - fa >= T.ARRIVAL_GAP - 0.05 \
+		and float(lb.get("held", 0.0)) < T.HOLD_MAX
+	print("PASS spacing-rank" if rank_ok else "FAIL spacing-rank",
+		"  first fired at %.2f s (due 0.80), second %.2f s after it (held %.2f s, max %.1f), blocks %d"
+		% [fa, fb - fa, float(lb.get("held", 0.0)), T.HOLD_MAX, g.blocked - b1])
+	# The ramp goes on after wave 18 (D-129): faster up to SPEED_CAP_LATE, a shrinking gap, drops no rarer than
+	# DROP_LATER_MAX more
+	var ramp := []
+	for wv: int in [T.GAP_SHRINK_FROM, 22, T.GAP_SHRINK_TO, 35, 60]:
+		g.wave = wv
+		ramp.append([wv, snappedf(g._speed_mult(), 0.01), snappedf(g._gap(), 0.01), g._drop_later()])
+	var ramp_ok: bool = ramp[1][1] > ramp[0][1] and ramp[2][1] > ramp[1][1] and ramp[3][1] > ramp[2][1] \
+		and is_equal_approx(ramp[4][1], T.SPEED_CAP_LATE) and is_equal_approx(ramp[0][2], T.ARRIVAL_GAP) \
+		and ramp[1][2] < ramp[0][2] and is_equal_approx(ramp[2][2], T.ARRIVAL_GAP_LATE) and ramp[3][2] < ramp[2][2] \
+		and is_equal_approx(ramp[4][2], T.ARRIVAL_GAP_FLOOR) and is_equal_approx(ramp[4][3], T.DROP_LATER_MAX)
+	print("PASS late-ramp" if ramp_ok else "FAIL late-ramp", "  [wave, speed, gap, drops later]: %s" % str(ramp))
+	g.wave = wave_was
+	g.clear_threats()
+	g.hp = 3
+
+
+## One frame of a player with no reaction time (like the bot's "perfect"): the finger heads, at 30 rad/s, for where the
+## soonest arrival will land (a laser: its emitter), by the game's own prediction; the shield's smoothing does the rest.
+func instant_player(g: Node, dt: float) -> void:
+	var best := INF
+	var ang := NAN
+	for t: Dictionary in g.threats:
+		var w: Array = g._predict(t)
+		if w.is_empty() or w.size() > 3 or float(w[0]) >= best:
+			continue
+		best = float(w[0])
+		ang = float(w[2])
+		if ang > PI / 2.0:
+			ang -= TAU
+	if not is_nan(ang):
+		g.aim_target = move_toward(g.aim_target, ang, 30.0 * minf(dt, 1.0 / 30.0))
+		g._dragged = true
 
 
 ## One frame of a scripted boss-fight player: a laser about to fire comes first, otherwise the nearest shot coming in.

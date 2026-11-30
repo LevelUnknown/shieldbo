@@ -16,7 +16,7 @@ const SHIELD_RADIUS := 120.0
 const SHIELD_HALF_ARC := 40.0 * DEG
 const BLOCK_GRACE := 8.0 * DEG  # a little forgiveness at the shield's tips: near misses feel unfair on a phone
 const AIM_CLAMP_PAD := 10.0 * DEG  # how far below the horizon the shield may dip
-const AIM_SHARPNESS := 30.0  # higher = the shield follows the finger more tightly
+const AIM_SHARPNESS := 90.0  # higher = the shield follows the finger or mouse more tightly (30 felt laggy with a mouse on the web: ~0.1 s to catch up; 90 is ~0.01 s)
 const BODY_HIT_RADIUS := 40.0
 const DEFLECT_SPEED_MULT := 1.3
 const OFFSCREEN_MARGIN := 80.0

@@ -74,6 +74,7 @@ func _ready() -> void:
 	await wait(0.05)
 	print("PASS focus-release" if not Input.is_physical_key_pressed(KEY_RIGHT) else "FAIL focus-release")
 	await pointer_aim(g)
+	await crosshair_button(g)
 	g.aim_at(g.shield_center() + Vector2(0, -300))
 	g.clear_threats()
 	g.aim_at(g.shield_center() + Vector2(0, -300))
@@ -1610,6 +1611,58 @@ func pointer_aim(g: Node) -> void:
 		" deg above flat, 80%% of that %.0f, straight below %.1f off vertical, on the ring off by %.2f, finger = mouse %s"
 		% [band, under, ring_err, finger_same], ", hover: resting not aimed %s, to one side aimed %s" % [rest_ok, hover_ok])
 	g.aim_at(c + Vector2(0, -300))
+
+
+## The web crosshair and the pause button (D-132). The crosshair is web-only, so switch it on here. Over the sky the
+## system cursor is hidden and our cross drawn; over the pause button the normal pointer comes back (the button eats
+## the mouse moves, so the cross used to freeze at its edge while the hidden cursor went on unseen); off it, the
+## cross again. Pausing gives the pointer back too.
+func crosshair_button(g: Node) -> void:
+	var btns: Array[Node] = main.hud.find_children("*", "BaseButton", true, false)
+	var pause_btn := btns[0] as Control if not btns.is_empty() else null
+	if pause_btn == null:
+		print("FAIL crosshair-button  no pause button found in the HUD")
+		return
+	g._reticle_on = true
+	var c: Vector2 = g.shield_center()
+	hover(c + Vector2(0, -400))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var sky: bool = g._cursor_hidden and Input.mouse_mode == Input.MOUSE_MODE_HIDDEN
+	hover(pause_btn.get_global_rect().get_center())
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var over: bool = not g._cursor_hidden and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE
+	await shot("6c_pointer_on_pause")
+	hover(c + Vector2(-60, -400))
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var back: bool = g._cursor_hidden
+	var draws := [0]  # the cross must be wiped at once on pause (paused, the game loop doesn't redraw)
+	var count := func() -> void: draws[0] += 1
+	g.overlay.draw.connect(count)
+	main.pause_game()
+	await wait(0.2)
+	g.overlay.draw.disconnect(count)
+	var paused: bool = not g._cursor_hidden and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE and draws[0] >= 1
+	# RESUME is clicked in the middle of the screen: no cross at the old spot by the pause button; the pointer shows
+	# until the mouse moves, then the cross is right where it moved to
+	main.resume_game()
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var resumed: bool = not g._cursor_hidden
+	var moved_to := c + Vector2(40, -500)
+	hover(moved_to)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	var follows: bool = g._cursor_hidden and (g._mouse_at as Vector2).distance_to(moved_to) < 0.5
+	g._reticle_on = false
+	g._cursor_hidden = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var ok := sky and over and back and paused and resumed and follows
+	print("PASS crosshair-button" if ok else "FAIL crosshair-button",
+		"  sky: cross %s, on pause button: pointer %s, off it: cross %s, paused: pointer + wiped %s" % [sky, over, back, paused],
+		", resumed: pointer %s, then cross where the mouse moved %s" % [resumed, follows])
 
 
 ## A mouse or trackpad moving with no button held (it still aims: the web build plays by hovering)

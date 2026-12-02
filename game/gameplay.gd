@@ -340,6 +340,7 @@ func _show_crosshair(on: bool) -> void:
 		return
 	_cursor_hidden = on
 	Input.mouse_mode = Input.MOUSE_MODE_HIDDEN if on else Input.MOUSE_MODE_VISIBLE
+	overlay.queue_redraw()  # now, not next frame: paused, the loop won't redraw and a stale cross would stay drawn
 
 
 func _notification(what: int) -> void:
@@ -352,8 +353,7 @@ func _notification(what: int) -> void:
 		_touch = -1
 	# The system cursor comes back on the pause menu, the game over card, when leaving the game or the canvas
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_WM_MOUSE_EXIT:
-		if what == NOTIFICATION_WM_MOUSE_EXIT:
-			_mouse_seen = false
+		_mouse_seen = false  # the cross comes back with the next mouse move over the game, where the mouse really is
 		_show_crosshair(false)
 	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		for k: Key in AIM_KEYS:
@@ -379,6 +379,12 @@ func _process(delta: float) -> void:
 	var dt := minf(delta, 1.0 / 30.0)  # a hitch never teleports a missile through the shield
 	_clock += delta
 	if _reticle_on:
+		# Over the pause button (any HUD button) the normal pointer comes back (D-132): the button eats the mouse moves,
+		# so our crosshair would freeze at its edge while the real cursor, hidden, went on to the button unseen. Whenever
+		# the cross goes away we forget the mouse: it comes back with the next move that reaches the game, which also
+		# says where it is (never at a stale spot, e.g. after RESUME or CONTINUE clicked somewhere else).
+		if not running or get_viewport().gui_get_hovered_control() != null:
+			_mouse_seen = false
 		_show_crosshair(running and _mouse_seen)
 	if show_fps:
 		_fps_log_t += delta

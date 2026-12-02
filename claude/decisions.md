@@ -325,3 +325,16 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   Levers after a phone playtest: AIM_REACH = AIM_LIFT = 80 (less travel) or 120 (calmer).
   (A first version the same day, a flat rail 60 px up, passed the Gate but was replaced before shipping: on a phone
   it still needed ~2 cm a side, and it couldn't lay the shield flat by dragging the shield itself.)
+
+### D-132 Web crosshair gives way to the normal pointer over buttons, and never comes back stale
+- status: active
+- decided_by: Dai (2026-12-02, "I can not get to the Pause icon with the cursor?")
+- depends_on: D-130
+- implements: G-CORE
+- references: T-SCREENS (screens/hud.gd pause button), the web crosshair (status 2026-11-30, "Web crosshair")
+- why: on the web the system cursor is hidden while playing with a mouse and gameplay draws its own cross, tracked in
+  _unhandled_input. The HUD pause button eats mouse moves over it, so the cross froze at the button's edge while the
+  hidden cursor went on unseen (a click still paused, blind). Now: over any HUD control the normal pointer shows;
+  whenever the cross goes away (pointer over a button, paused, run over, mouse left the canvas) the game forgets the
+  mouse, so the cross only returns with the next mouse move that reaches the game, which also says where it is (no
+  stale cross after RESUME or CONTINUE). The cross is wiped at once on pause. Web-only: Android and touch unchanged.

@@ -15,7 +15,7 @@ const SHIELD_CENTER_UP := 70.0  # shield centre sits this far above the ground t
 const SHIELD_RADIUS := 120.0
 const SHIELD_HALF_ARC := 40.0 * DEG
 const BLOCK_GRACE := 8.0 * DEG  # a little forgiveness at the shield's tips: near misses feel unfair on a phone
-const AIM_CLAMP_PAD := 10.0 * DEG  # how far below the horizon the shield may dip
+const AIM_CLAMP_PAD := 10.0 * DEG  # how far below the horizon aim_at() (tests) may dip; the pointer stays at or above flat
 const AIM_SHARPNESS := 90.0  # higher = the shield follows the finger or mouse more tightly (30 felt laggy with a mouse on the web: ~0.1 s to catch up; 90 is ~0.01 s)
 const BODY_HIT_RADIUS := 40.0
 const DEFLECT_SPEED_MULT := 1.3
@@ -31,7 +31,17 @@ const ONBOARD_DIST := 550.0
 const ONBOARD_BLOCKS := 4  # wave 1 ends after this many blocks, not on a clock: nobody leaves it untaught
 const ARRIVAL_REF_DIST := 1110.0  # threats from further away (wide screens, low angles) fly up to 40% faster,
                                   # so travel time stays roughly the same on every screen shape
-const AIM_DEADZONE := 60.0  # a finger this close to the soldier gives a jumpy angle: ignore it
+const AIM_LIFT := 100.0  # a pointer straight below his shoulders aims as if it were this high above them, so the
+                         # shield never flips there (D-131). The lift shrinks to nothing AIM_REACH to either side
+const AIM_REACH := 100.0  # on, beside or below him, a pointer this far to his side lays the shield flat (D-131):
+                          # about 1 cm on a phone. With AIM_LIFT = AIM_REACH, halfway is 45 deg and the spawn band
+                          # (15 deg) is 80% of the way. Smaller = less finger travel but twitchier (steepest
+                          # (LIFT^2 + REACH^2) / (LIFT * REACH^2) rad/px: 1.15 deg/px now). Try 80 or 120 after a
+                          # phone playtest; keep LIFT about equal to REACH (the flow test checks the spawn band at
+                          # 80%) and both <= SHIELD_RADIUS (so a pointer on the shield's ring stays exact)
+const HOVER_AIMED := 30.0 * DEG  # a hovering mouse that turns the shield this far off straight up counts as having
+                                 # aimed (the onboarding hand can fade), not one just resting where it came in
+const HINT_BELOW_FEET := 40.0  # the onboarding hand's slide: this far down into the grass under his feet
 const KEY_TURN_SPEED := 7.0  # radians/s while an arrow or A/D is held: fast enough to cross to a late laser in time
 
 # ---------------------------------------------------------------- the first four threats

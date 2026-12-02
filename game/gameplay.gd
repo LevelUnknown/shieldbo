@@ -162,7 +162,7 @@ var _shake := 0.0
 var _hint_t := 0.0
 var _clock := 0.0  # for flicker and pulses
 var _safe_top := 0.0  # UI.safe_top() asks the OS: cached on layout, not called every frame
-var _dragged := false  # the player has really touched / dragged (hover alone doesn't count for the hint)
+var _dragged := false  # the player has really aimed: touched, dragged, or hovered the shield well off straight up
 var _touch := -1  # the finger we follow; a second finger is ignored until this one lifts
 var _onboard_side := 1.0  # onboarding missiles alternate left / right
 var rng := RandomNumberGenerator.new()
@@ -298,17 +298,20 @@ func _unhandled_input(e: InputEvent) -> void:
 	if at == Vector2.INF:
 		return
 	at = get_canvas_transform().affine_inverse() * at
-	if at.distance_to(_center) < T.AIM_DEADZONE:
-		return
-	if real:
+	# The shield points at the finger or pointer (D-101), with one rule for down by the soldier (D-131), where fingers
+	# rest on him and trackpads rest in the grass: a pointer lower than a "lift" line counts as if it were on it. The
+	# line is AIM_LIFT above his shoulders straight above him and comes down to them AIM_REACH to either side. So on
+	# him, beside him or in the grass only left-right matters: straight below him is straight up (never a flip),
+	# AIM_REACH to a side lays the shield flat (about 1 cm on a phone: it all plays in a small area round him), and
+	# going lower never changes the aim. Higher up, and on the shield's own ring, it points exactly at the pointer.
+	# One formula, so nothing jumps anywhere, and no dead zone (a finger on him works).
+	var v := at - _center
+	v.y = minf(v.y, -T.AIM_LIFT * maxf(0.0, 1.0 - absf(v.x) / T.AIM_REACH))
+	aim_target = _clamp_aim(v.angle())
+	# A press or drag has aimed; so has a mouse or trackpad hovering the shield well off straight up (the web plays by
+	# hovering, and the onboarding hand must fade for those players too, not just resting where the cursor came in)
+	if real or (_mouse_seen and absf(aim_target + PI / 2.0) > T.HOVER_AIMED):
 		_dragged = true
-	if at.y > _center.y - 40.0:
-		# A finger down by the soldier or on the ground: angles there flip wildly, so use left-right position
-		# across the screen instead (left edge = shield flat left, right edge = flat right)
-		var k := clampf((at.x - _rect.position.x) / _rect.size.x, 0.0, 1.0)
-		aim_target = lerpf(-PI - T.AIM_CLAMP_PAD, T.AIM_CLAMP_PAD, k)
-	else:
-		aim_target = _clamp_aim((at - _center).angle())
 
 
 func _keyboard_aim(dt: float) -> void:
@@ -363,8 +366,9 @@ func _notification(what: int) -> void:
 
 
 func _clamp_aim(a: float) -> float:
-	# Keep the shield in the upper half (plus a little below the horizon). A touch below-left gives an angle near
-	# +PI; shift it to near -PI so the allowed range is one continuous stretch from -PI-pad to +pad.
+	# Keep the shield in the upper half (plus a little below the horizon). A point below-left gives an angle near +PI
+	# (aim_at() in the tests; and a pointer level with his shoulders far left, where the lift is 0, can give +PI too):
+	# shift it to near -PI so the allowed range is one continuous stretch from -PI-pad to +pad. Keep this wrap.
 	if a > PI / 2.0:
 		a -= TAU
 	return clampf(a, -PI - T.AIM_CLAMP_PAD, T.AIM_CLAMP_PAD)
@@ -3990,23 +3994,26 @@ func _offset(pts: PackedVector2Array, by: Vector2) -> PackedVector2Array:
 
 
 func _draw_hint() -> void:
-	# Teach by showing: a ghost finger sweeps along an arc above the soldier, with a dotted double arrow
-	var col := Color(Config.color("muted"), 0.6 * hint_alpha)
-	var radius := 260.0
-	var spread := 0.6
-	var a0 := -PI / 2.0 - spread - 0.12
-	var a1 := -PI / 2.0 + spread + 0.12
-	var steps := 14
+	# Teach by showing (D-131): a ghost finger slides left and right in the grass just under his feet, along a dotted
+	# double arrow as wide as the whole control (AIM_REACH each side, about 1 cm on a phone). It teaches the small
+	# movement, keeps the real finger off him, his shield and the sky, and works the same for a hovering mouse.
+	var col := Color(Config.color("muted"), 0.75 * hint_alpha)
+	var dark := Color(0, 0, 0, 0.6 * hint_alpha)  # a dark edge so the dots read on the grass
+	var y := _center.y + T.SHIELD_CENTER_UP + T.HINT_BELOW_FEET
+	var half: float = T.AIM_REACH
+	var steps := 10
 	for i in steps + 1:
-		var p := _center + Vector2.from_angle(lerpf(a0, a1, float(i) / steps)) * radius
+		var p := Vector2(_center.x + lerpf(-half, half, float(i) / steps), y)
+		overlay.draw_rect(Rect2(p - Vector2(5, 5), Vector2(10, 10)), dark)
 		overlay.draw_rect(Rect2(p - Vector2(3, 3), Vector2(6, 6)), col)
-	for end_a: float in [a0, a1]:
-		var tip := _center + Vector2.from_angle(end_a) * radius
-		var along := Vector2.from_angle(end_a + (PI / 2.0 if end_a > -PI / 2.0 else -PI / 2.0))
-		var side := along.orthogonal()
-		overlay.draw_colored_polygon(PackedVector2Array([tip + along * 16.0, tip + side * 11.0, tip - side * 11.0]), col)
+	for side: float in [-1.0, 1.0]:
+		var tip := Vector2(_center.x + side * (half + 22.0), y)
+		var arrow := PackedVector2Array([tip, tip + Vector2(-side * 16.0, -11.0), tip + Vector2(-side * 16.0, 11.0)])
+		overlay.draw_colored_polygon(PackedVector2Array([tip + Vector2(side * 3.0, 0), arrow[1] + Vector2(-side * 2.0, -3.0),
+			arrow[2] + Vector2(-side * 2.0, 3.0)]), dark)
+		overlay.draw_colored_polygon(arrow, col)
 	var s := 0.5 - 0.5 * cos(TAU * _hint_t / 1.6)
-	var tip := _center + Vector2.from_angle(-PI / 2.0 + lerpf(-spread, spread, s)) * radius
+	var tip := Vector2(_center.x + lerpf(-0.8, 0.8, s) * half, y)  # 80% each way: the shield nearly flat
 	var sc := 1.0 + 0.15 * (0.5 + 0.5 * sin(TAU * 1.5 * _hint_t))
 	overlay.draw_set_transform(tip, 0.0, Vector2(sc, sc))
 	# A blocky pointing hand: fingertip at (0, 0), finger up, fist below

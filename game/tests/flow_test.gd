@@ -73,6 +73,7 @@ func _ready() -> void:
 	g.notification(Node.NOTIFICATION_WM_WINDOW_FOCUS_OUT)
 	await wait(0.05)
 	print("PASS focus-release" if not Input.is_physical_key_pressed(KEY_RIGHT) else "FAIL focus-release")
+	await pointer_aim(g)
 	g.aim_at(g.shield_center() + Vector2(0, -300))
 	g.clear_threats()
 	g.aim_at(g.shield_center() + Vector2(0, -300))
@@ -333,8 +334,8 @@ func animals(g: Node) -> void:
 	var arrows_ok: bool = g.blocked - b0 == 3 and g.hp == 3 and spread <= 10.0
 	print("PASS arrows-block" if arrows_ok else "FAIL arrows-block", "  blocks %d, crossed at %s deg, spread %.1f deg"
 		% [g.blocked - b0, str(angs.map(func(a: float) -> int: return roundi(rad_to_deg(a)))), spread])
-	# Dog, touch: a finger on the dog as it runs in (down by the ground the shield follows the finger's left-right
-	# position), kept on it through the leap. It must be blocked, then hop back and run off the way it came.
+	# Dog, touch: a finger on the dog as it runs in (down by the ground only the finger's left-right position
+	# counts, D-131), kept on it through the leap. It must be blocked, then hop back and run off the way it came.
 	g.clear_threats()
 	g.aim_at(c + Vector2(0, -300))
 	var b1: int = g.blocked
@@ -1522,6 +1523,100 @@ func touch_swing(g: Node) -> Array:
 	var turned: float = absf(g.aim - a0)
 	touch(at, false)
 	return [turned, secs]
+
+
+## Pointer aim (D-131), through real input events: a hovering mouse or trackpad (as on the web) and a finger.
+## The playtests: a trackpad resting in the grass (going lower flipped the shield back up; the sides needed the screen
+## edges) and a phone finger resting on the soldier (a dead zone ignored it; "should be playable within a 2 cm area").
+## Now: nothing jumps on the way down or across, going lower changes nothing, AIM_REACH (~1 cm) beside him is flat,
+## the spawn band is 80% of the way there, straight below him is straight up, a finger aims like the mouse, and on the
+## shield's own ring it points exactly at the pointer.
+func pointer_aim(g: Node) -> void:
+	g.clear_threats()
+	var c: Vector2 = g.shield_center()
+	var view: Rect2 = g.get_viewport().get_visible_rect()
+	var grass_y := view.end.y - 40.0
+	var on_him_y := c.y + 20.0  # a finger on his chest
+	var reach: float = T.AIM_REACH
+	# Above flat on the pointer's side, in degrees (aim is -PI..0 across the top: -PI = flat left)
+	var lift := func(a: float) -> float: return rad_to_deg(minf(absf(a), absf(a + PI)))
+	# The web plays by hovering: a mouse resting near straight up hasn't aimed yet; hovering the shield well to one
+	# side has, so the onboarding hand can fade (a hover-only player used to keep the hand for the whole run)
+	g._dragged = false
+	hover(Vector2(c.x + 10.0, c.y - 300.0))
+	var rest_ok: bool = not g._dragged
+	hover(Vector2(c.x - 0.8 * reach, grass_y))
+	var hover_ok: bool = g._dragged
+	# The steepest the shield should turn per px of pointer (where the lift line is steepest), with 20% slack: a 4 px
+	# step bigger than that is a jump
+	var steep: float = (T.AIM_LIFT * T.AIM_LIFT + reach * reach) / (T.AIM_LIFT * reach * reach)
+	var worst_step := 0.0  # the biggest change between two pointer samples 4 px apart
+	var below_drift := 0.0  # how much the aim moved once the pointer was lower than his shoulders
+	for dx: float in [-200.0, -reach, -0.6 * reach, -0.2 * reach, 0.2 * reach, 0.6 * reach, reach, 200.0]:
+		var prev := NAN
+		var low_aim := NAN
+		var y := c.y - 240.0
+		while y <= grass_y:  # down from well above him into the grass
+			hover(Vector2(c.x + dx, y))
+			var a: float = g.aim_target
+			if not is_nan(prev):
+				worst_step = maxf(worst_step, absf(a - prev))
+			if y > c.y:
+				if is_nan(low_aim):
+					low_aim = a
+				below_drift = maxf(below_drift, absf(a - low_aim))
+			prev = a
+			y += 4.0
+	var sideways_ok := true  # left to right across him, on him and in the grass: always turning right, never back
+	for row_y: float in [on_him_y, grass_y]:
+		var prev := NAN
+		var x := c.x - 200.0
+		while x <= c.x + 200.0:
+			hover(Vector2(x, row_y))
+			var a: float = g.aim_target
+			if not is_nan(prev):
+				worst_step = maxf(worst_step, absf(a - prev))
+				sideways_ok = sideways_ok and a >= prev - 0.0001
+			prev = a
+			x += 4.0
+	hover(Vector2(c.x - reach, grass_y))
+	var flat_l: float = lift.call(g.aim_target)
+	var left_side: bool = g.aim_target < -PI / 2.0
+	hover(Vector2(c.x + reach, on_him_y))
+	var flat_r: float = lift.call(g.aim_target)
+	var right_side: bool = g.aim_target > -PI / 2.0
+	hover(Vector2(c.x + 0.8 * reach, grass_y))
+	var band: float = lift.call(g.aim_target)
+	hover(Vector2(c.x, grass_y))
+	var under: float = absf(rad_to_deg(g.aim_target + PI / 2.0))  # a flip to one side would read about 90
+	var ring_err := 0.0  # pointer on the shield's ring: the shield should be right under it
+	for deg: float in [5.0, 20.0, 45.0, 70.0, 90.0, 120.0, 160.0, 175.0]:
+		var want := -deg_to_rad(deg)
+		hover(c + Vector2.from_angle(want) * T.SHIELD_RADIUS)
+		ring_err = maxf(ring_err, absf(rad_to_deg(g.aim_target - want)))
+	touch(Vector2(c.x - 0.8 * reach, on_him_y), true)  # a finger beside him aims like the mouse there
+	var finger: float = g.aim_target
+	touch(Vector2(c.x - 0.8 * reach, on_him_y), false)
+	hover(Vector2(c.x - 0.8 * reach, on_him_y))
+	var finger_same := absf(finger - g.aim_target) < 0.0001
+	await wait(0.3)  # let the shield settle, then show it
+	await shot("6c_pointer_beside_him")
+	var ok := worst_step < 4.0 * steep * 1.2 and below_drift < 0.0001 and sideways_ok and left_side and right_side \
+		and flat_l < 1.0 and flat_r < 1.0 and band <= rad_to_deg(T.SPAWN_EDGE_ANGLE) and under <= 1.0 \
+		and ring_err < 1.0 and finger_same and rest_ok and hover_ok
+	print("PASS pointer-aim" if ok else "FAIL pointer-aim",
+		"  biggest step %.1f deg, drift below his shoulders %.2f deg, never turns back %s, %d px beside him %.1f / %.1f"
+		% [rad_to_deg(worst_step), rad_to_deg(below_drift), sideways_ok, roundi(reach), flat_l, flat_r],
+		" deg above flat, 80%% of that %.0f, straight below %.1f off vertical, on the ring off by %.2f, finger = mouse %s"
+		% [band, under, ring_err, finger_same], ", hover: resting not aimed %s, to one side aimed %s" % [rest_ok, hover_ok])
+	g.aim_at(c + Vector2(0, -300))
+
+
+## A mouse or trackpad moving with no button held (it still aims: the web build plays by hovering)
+func hover(pos: Vector2) -> void:
+	var ev := InputEventMouseMotion.new()
+	ev.position = pos
+	get_viewport().push_input(ev, true)
 
 
 ## Wait about secs of game time and return how much passed. Timers and the wall clock can't be compared with a turn

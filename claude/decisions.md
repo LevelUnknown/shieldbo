@@ -300,3 +300,28 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   index.wasm.gz (Cloudflare's per-file limit is 25 MB) and served gzipped, as in Stardust Salvage. "/" goes to
   /play/. Rebuild: `godot --headless --path . --export-release "Web" /tmp/web/index.html`, copy everything except
   index.wasm into server/site/play/, `gzip -9 -c /tmp/web/index.wasm > server/site/play/index.wasm.gz`, push.
+
+### D-131 Pointer aim: one rule, playable in ~2 cm round the soldier
+- status: active
+- decided_by: Dai (2026-12-02, agreed with a playtester that the controls need improving; his own idea: "lock the
+  controller down to move left and right only"; the playtester: "work while staying in semi-circle", "playable
+  within a 2cm area (or even one)")
+- caused: by a friend's playtests of the web build: on a trackpad (video), "If I go below grass it goes back up. I
+  cannot defend sides", "I have to go to the far right or left", "The grenades... not stoppable?"; then on a phone,
+  "The most natural place for me to put my finger is on the guy. And doing that all is laggy AF"
+- depends_on: D-101
+- implements: G-CORE, G-ONBOARD
+- references: D-130 (the web build he played), D-128 (everything is reachable within the keys' 15° limit)
+- why: a 60 px dead zone round his shoulders ignored a finger on him ("laggy"), and a pointer lower than 40 px above
+  the shoulders switched to a full-width left-right slider: crossing that line jumped the shield 33–40° back up, and
+  the sides needed the screen edges. Now one formula: the shield points at the pointer, but a pointer below a "lift"
+  line counts as if it were on it. The line is AIM_LIFT (100) above his shoulders straight above him and comes down to
+  them AIM_REACH (100 px, ~1 cm on a phone) to either side. So on him, beside him or in the grass only left-right
+  counts: straight below = straight up, half way = 45°, AIM_REACH = flat; going lower changes nothing; nothing jumps;
+  no dead zone. On the shield's own ring (Dai drags the shield) and further up it points exactly at the pointer.
+  Blocks need little travel: spawn-edge threats from ~4 mm to the side, low grenade bounces ~5 mm, dogs ~2.5 mm.
+  Steepest turn 1.15°/px. The onboarding hand now slides in the grass under his feet (the small control) and fades
+  for hover-only web players too (a hovering mouse that turns the shield >30° off straight up has aimed).
+  Levers after a phone playtest: AIM_REACH = AIM_LIFT = 80 (less travel) or 120 (calmer).
+  (A first version the same day, a flat rail 60 px up, passed the Gate but was replaced before shipping: on a phone
+  it still needed ~2 cm a side, and it couldn't lay the shield flat by dragging the shield itself.)

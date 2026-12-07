@@ -257,6 +257,7 @@ func _ready() -> void:
 	await round_b(g)
 	await fairness(g)
 	await visuals_ufo(g)
+	await freeze_recorder(g)
 	# The rest of the run (pause, game over, continue) is the template flow: keep the sky quiet for it
 	g.auto_spawn = false
 	g.clear_threats()
@@ -1804,6 +1805,82 @@ func visuals_ufo(g: Node) -> void:
 	g.clear_threats()
 	g.hp = 3
 	g.invuln = 0.0
+
+
+## D-139: the freeze recorder. A mouse that goes quiet for 0.8 s and turns up 200 px away is written down as
+## BROWSER/MOUSE (native: no browser numbers to tell otherwise); mouse moves eaten by a Control for 0.6 s+ as GAME UI
+## ATE MOUSE, naming the Control; F3 shows the panel. Earlier sections hover the test mouse about with gaps, so the
+## record is cleared first; then a quiet second of play must record nothing.
+func freeze_recorder(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.freeze.clear()
+	var a := c + Vector2(-120, -300)
+	hover(a)
+	await wait(1.0)
+	var quiet: bool = g.freeze.incidents.is_empty()
+	hover(a + Vector2(30, 0))  # a small move after a pause: not a freeze
+	await wait(0.8)
+	hover(a + Vector2(230, 0))
+	await get_tree().process_frame
+	var inc: Array = g.freeze.incidents
+	var e1: Dictionary = inc[-1] if inc.size() == 1 else {}
+	var jump_ok: bool = e1.get("type", "") == "BROWSER/MOUSE" and absi(int(e1.get("jump", 0)) - 200) <= 2 \
+		and int(e1.get("ms", 0)) >= 700
+	# A Control (mouse filter STOP) over the game for 0.7 s while the mouse keeps moving
+	var layer := CanvasLayer.new()
+	layer.layer = 50
+	var blocker := Control.new()
+	blocker.name = "FreezeTestBlocker"
+	blocker.mouse_filter = Control.MOUSE_FILTER_STOP
+	blocker.set_anchors_preset(Control.PRESET_FULL_RECT)
+	layer.add_child(blocker)
+	get_tree().root.add_child(layer)
+	await get_tree().process_frame
+	var t := 0.0
+	var x := 0.0
+	while t < 0.75:
+		x += 3.0
+		hover(a + Vector2(x, 0))
+		await get_tree().process_frame
+		t += get_process_delta_time()
+	layer.queue_free()
+	await get_tree().process_frame
+	hover(a + Vector2(x + 3.0, 0))
+	await get_tree().process_frame
+	var e2: Dictionary = g.freeze.incidents[-1] if g.freeze.incidents.size() == 2 else {}
+	var ui_ok: bool = e2.get("type", "") == "GAME UI ATE MOUSE" and str(e2.get("ui", "")).begins_with("FreezeTestBlocker") \
+		and int(e2.get("ms", 0)) >= 500
+	# F3 shows the panel (and the line format)
+	var was: bool = g.show_fps
+	await hold_key(KEY_F3, 0.05)
+	var on: bool = g.show_fps != was
+	await wait(0.2)
+	await shot("6y_freeze_panel")
+	var rows: PackedStringArray = g.freeze.lines()
+	await hold_key(KEY_F3, 0.05)
+	var kept: int = (Save.get_val("diag", "freezes", []) as Array).size()  # (read now: it's the live list)
+	# A "Godot missed the mouse" spell that was being written down ends with the next move however small (on the web
+	# the browser's numbers open it; here it's opened by hand): it lasted until then
+	var b := a + Vector2(-60, 40)
+	hover(b)
+	await wait(0.6)
+	g.freeze._open = g.freeze._add("GODOT MISSED MOUSE", g.wave, 0.0, 0.5, 0.0, "")
+	hover(b + Vector2(10, 0))
+	await get_tree().process_frame
+	var e3: Dictionary = g.freeze.incidents[-1]
+	var missed_ok: bool = g.freeze._open.is_empty() and e3.get("type", "") == "GODOT MISSED MOUSE" \
+		and int(e3.get("ms", 0)) >= 550 and int(e3.get("jump", 0)) == 10
+	var ok: bool = quiet and jump_ok and ui_ok and on and g.show_fps == was and kept == 2 \
+		and rows[0].begins_with("W%d " % g.wave) and rows[1].begins_with("      under FreezeTestBlocker") and missed_ok
+	print("PASS freeze-recorder" if ok else "FAIL freeze-recorder",
+		"  quiet second: none %s; gap + 200 px jump: %s; Control eating moves: %s; F3 panel %s; kept %d: %s; "
+		% [quiet, str(e1), str(e2), on, kept, " | ".join(rows)], "missed spell closed by a 10 px move: %s"
+		% str(e3))
+	g.freeze.clear()
+	g.aim_at(c + Vector2(0, -300))
 
 
 ## The song playing now (its resource path), "" if none

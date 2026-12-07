@@ -39,6 +39,7 @@ const Shield = preload("res://game/shield.gd")
 const Boss = preload("res://game/boss.gd")
 const PowerUps = preload("res://game/powerups.gd")
 const Ufo = preload("res://game/ufo.gd")
+const Freeze = preload("res://game/freeze.gd")
 # Shapes for the new threats, built once here instead of as fresh arrays every frame
 const NADE_OUTLINE := [Rect2(-11, -13, 22, 28), Rect2(-14, -9, 28, 20), Rect2(-7, -20, 14, 9), Rect2(2, -18, 9, 17)]
 const CRATE_DOME := [Rect2(-14, -16, 28, 6), Rect2(-26, -10, 52, 8), Rect2(-32, -2, 64, 10)]
@@ -179,7 +180,8 @@ var _dragged := false  # the player has really aimed: touched, dragged, or hover
 var _touch := -1  # the finger we follow; a second finger is ignored until this one lifts
 var _onboard_side := 1.0  # onboarding missiles alternate left / right
 var rng := RandomNumberGenerator.new()
-var show_fps := false
+var show_fps := false  # F3 or ?fps on the web: the frame rate and the freeze recorder's panel (D-139)
+var freeze: Freeze = Freeze.new()  # the freeze recorder (D-139): watches the mouse, never changes aiming
 # Web: the browser shows the system cursor a frame or two ahead of the game's own drawing, so the shield seems to
 # drag behind it. While playing with a mouse we hide it and draw our own crosshair in the same frame as the shield.
 var _reticle_on := OS.has_feature("web")
@@ -239,12 +241,14 @@ func _layout() -> void:
 
 # ---------------------------------------------------------------- the contract
 func start() -> void:
+	freeze.reset()
 	rng.randomize()
 	_crate_in = -1.0  # drawn when crates start (wave 3), not now: a test may seed rng first, and then a run replays
 	running = true
 
 
 func continue_game() -> void:
+	freeze.reset()
 	continued = true
 	hp = 1
 	clear_threats()
@@ -293,12 +297,20 @@ func clear_threats() -> void:
 
 
 # ---------------------------------------------------------------- input
+## Every real mouse move, before the GUI sees it: only for the freeze recorder (D-139). It never aims.
+func _input(e: InputEvent) -> void:
+	if running and e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION:
+		freeze.saw_input((e as InputEventMouseMotion).position, wave, _clock)
+
+
 func _unhandled_input(e: InputEvent) -> void:
 	if e is InputEventKey and e.pressed and not e.echo and (e as InputEventKey).physical_keycode == KEY_F3:
-		show_fps = not show_fps  # frame-rate readout on/off
+		show_fps = not show_fps  # frame-rate readout and the freeze recorder's panel on/off
 		return
 	if not running:
 		return
+	if e is InputEventMouseMotion and e.device != InputEvent.DEVICE_ID_EMULATION:
+		freeze.saw_unhandled((e as InputEventMouseMotion).position)
 	# Touch and mouse both just set where the finger is. Touch also arrives as an emulated mouse event, which is
 	# harmless: setting the same target twice changes nothing.
 	var at := Vector2.INF
@@ -388,6 +400,12 @@ func _notification(what: int) -> void:
 			or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
 		_touch = -1
 	# The system cursor comes back on the pause menu, the game over card, when leaving the game or the canvas
+	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_UNPAUSED or what == NOTIFICATION_WM_MOUSE_EXIT \
+			or what == NOTIFICATION_WM_MOUSE_ENTER or what == NOTIFICATION_WM_WINDOW_FOCUS_OUT \
+			or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		freeze.reset()  # a gap in the mouse's moves is expected here: not a freeze
+		if show_fps:
+			overlay.queue_redraw()  # (paused: the panel lists all of them)
 	if what == NOTIFICATION_PAUSED or what == NOTIFICATION_EXIT_TREE or what == NOTIFICATION_WM_MOUSE_EXIT:
 		_mouse_seen = false  # the cross comes back with the next mouse move over the game, where the mouse really is
 		_show_crosshair(false)
@@ -422,6 +440,8 @@ func _process(delta: float) -> void:
 		if not running or get_viewport().gui_get_hovered_control() != null:
 			_mouse_seen = false
 		_show_crosshair(running and _mouse_seen)
+	if running and not OS.has_feature("mobile"):
+		freeze.tick(delta, wave, _clock, get_viewport().gui_get_hovered_control())
 	if show_fps:
 		_fps_log_t += delta
 		if _fps_log_t >= 1.0:
@@ -4387,9 +4407,6 @@ func _draw_crosshair(p: Vector2) -> void:
 func _draw_overlay() -> void:
 	if _cursor_hidden:
 		_draw_crosshair(_mouse_at)
-	if show_fps and _font:
-		overlay.draw_string(_font, Vector2(_rect.position.x + 12, _rect.end.y - 14), "FPS %d" % Engine.get_frames_per_second(),
-			HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(1, 1, 1, 0.85))
 	var top := _safe_top
 	var tint := power.tint()
 	if tint > 0.0:
@@ -4404,6 +4421,22 @@ func _draw_overlay() -> void:
 		_draw_hint()
 	if not _banner.is_empty():
 		_draw_banner()
+	if show_fps and _font:
+		_draw_diag(top)
+
+
+## F3 / ?fps (D-139): the frame rate and the freeze recorder's last incidents, newest first, top left under the HP
+## pips and the power-up timers. Drawn, not a Control: it never takes a click or a mouse move.
+func _draw_diag(top: float) -> void:
+	var rows := freeze.lines(2 if running and not get_tree().paused else Freeze.MAX)  # playing: the 2 newest
+	var at := Vector2(_rect.position.x + 14, top + 136)
+	var h := 27.0 * (rows.size() + 1) + 12.0
+	overlay.draw_rect(Rect2(at - Vector2(6, 4), Vector2(_rect.size.x - 16.0, h)), Color(0, 0, 0, 0.72))
+	overlay.draw_string(_font, at + Vector2(0, 22), "FPS %d" % Engine.get_frames_per_second(), HORIZONTAL_ALIGNMENT_LEFT,
+		-1, 22, Config.color("good"))
+	for i in rows.size():
+		overlay.draw_string(_font, at + Vector2(0, 49 + 27 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT,
+			_rect.size.x - 32.0, 20, Color(1, 1, 1, 0.92))
 
 
 func _draw_splat() -> void:

@@ -426,3 +426,26 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   Config.MUSIC_BOSS ("" = keep the game music) plays from the "BOSS!" banner and the game music comes back when the
   boss is beaten ("BOSS DOWN!") or gets away; after CONTINUE, whichever fits (a fight still on: boss music). Imported
   with loop on.
+
+### D-139 A freeze recorder for the mouse (web): F3 / ?fps shows what happened
+- status: active
+- decided_by: Dai (2026-12-07, "yes" to adding a freeze recorder)
+- caused: by his report, twice on the web (Windows Chrome, a mouse, wave 2): "only the crosshair and shield stop
+  following your mouse while everything else kept moving", for 1-2 s; it couldn't be reproduced (headless Chromium
+  and his PC's browser pane: 120 fps, no long tasks, no gaps)
+- implements: G-CORE
+- references: D-132 (the web crosshair and the pause button), D-130 (the web build)
+- why: so the next one can be seen, not guessed. game/freeze.gd watches the mouse on its way in (gameplay _input,
+  before the GUI) and to aiming (_unhandled_input), and on the web (a small script installed once per page) the
+  browser's own mouse moves, rAF gaps and long tasks, read at most 10 times a second (only once a real mouse has
+  moved: never on a phone). A gap of 0.5 s+ with a jump of 120 game px+ when moves come back (on the web the browser
+  must have seen no moves in the gap and its own pointer jumped 60 CSS px+, else it's GODOT MISSED MOUSE, or nothing
+  if the browser saw only a fast flick), or the browser seeing moves Godot doesn't (closed by Godot's next move,
+  however small), or a Control taking the moves for 0.5 s+
+  (not a button: over the pause button that is expected, D-132), is written down as GAME STALL, GAME UI ATE MOUSE
+  (with the Control), GODOT MISSED MOUSE or BROWSER/MOUSE, with wave, run time, length, jump and fps. The last 5 are
+  kept in Save ("diag") across reloads. GAME STALL means a long frame, a long rAF gap or one long task (not long
+  tasks added up). F3 (or ?fps) shows the 2 newest while playing, all 5 when paused, under the HP pips with the frame
+  rate, drawn (not a
+  Control: it takes no input). Mouse only (touch and emulated moves are ignored); pause, unpause, focus loss and the
+  mouse leaving the window start the watch afresh. It never changes aiming.

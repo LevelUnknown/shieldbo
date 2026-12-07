@@ -1080,6 +1080,7 @@ func round_b(g: Node) -> void:
 	g.start_boss()
 	var full: float = g.boss.max_hp
 	var first_dmg := -1.0
+	var music_fight := ""
 	var before: int = g.score
 	waited = 0.0
 	while g.boss.act != "explode" and g.boss.active and waited < 45.0:
@@ -1090,6 +1091,7 @@ func round_b(g: Node) -> void:
 		waited += get_process_delta_time()
 		if first_dmg < 0.0 and g.boss.hp < full:
 			first_dmg = waited
+			music_fight = music_now()
 			await wait(0.05)
 			await shot("6s_boss_heli")
 	var heli_len := waited
@@ -1112,6 +1114,7 @@ func round_b(g: Node) -> void:
 		await get_tree().process_frame
 		waited += get_process_delta_time()
 	g.auto_spawn = false
+	var music_won := music_now()
 	var down_ok: bool = g.boss_bonus == T.BOSS_BONUS and jump >= T.BOSS_BONUS and banner == "BOSS DOWN!" \
 		and not g.boss.active and g.wave == 6 and boss_left == 0 and reward != ""
 	print("PASS boss-defeated" if down_ok else "FAIL boss-defeated",
@@ -1185,6 +1188,10 @@ func round_b(g: Node) -> void:
 		waited += get_process_delta_time()
 	var left_ok: bool = not g.boss.active and g.boss_bonus == bonus_was and g.wave == 11 \
 		and g.score - score_was < T.BOSS_BONUS and g.boss.hp == hp_left and got_away == "IT GOT AWAY!"
+	var music_away := music_now()
+	var music_ok := music_fight == Config.MUSIC_BOSS and music_won == Config.MUSIC_GAME and music_away == Config.MUSIC_GAME
+	print("PASS boss-music" if music_ok else "FAIL boss-music",
+		"  in the fight %s, after the win %s, after IT GOT AWAY %s" % [music_fight, music_won, music_away])
 	print("PASS boss-timeout-leaves" if left_ok else "FAIL boss-timeout-leaves",
 		"  crab with %.1f hp left gone after %.1f s, banner %s, bonus unchanged %s, wave %d"
 		% [g.boss.hp, waited, got_away, g.boss_bonus == bonus_was, g.wave])
@@ -1797,6 +1804,12 @@ func visuals_ufo(g: Node) -> void:
 	g.clear_threats()
 	g.hp = 3
 	g.invuln = 0.0
+
+
+## The song playing now (its resource path), "" if none
+func music_now() -> String:
+	var p: AudioStreamPlayer = Audio._music
+	return p.stream.resource_path if p.stream != null and p.playing else ""
 
 
 ## One frame of a player with no reaction time (like the bot's "perfect"): the finger heads, at 30 rad/s, for where the

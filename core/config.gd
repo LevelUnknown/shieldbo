@@ -64,6 +64,7 @@ const FONT_BODY := "res://assets/fonts/lilita-one.woff2"  # everything else
 const CORNER := 10  # corner roundness of buttons and cards (low = squarer, 8-bit feel)
 const MUSIC_TITLE := "res://assets/sounds/music.wav"  # "" = silence. Loops. OGG is smaller: use .ogg for real songs
 const MUSIC_GAME := "res://assets/sounds/music.wav"
+const MUSIC_BOSS := "res://assets/sounds/boss_music.ogg"  # boss fights (D-138); "" = keep the game music playing
 
 # ---------------------------------------------------------------- the opening
 const SHOW_SPLASH := true  # studio splash before loading. Poki forbids splash screens: set false for a Poki build

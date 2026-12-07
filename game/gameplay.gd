@@ -256,6 +256,7 @@ func continue_game() -> void:
 	cream = 0.0
 	power.clear()
 	boss.hold(T.CONTINUE_GRACE)  # a boss fight resumes where it was, after the same grace (its held attack dropped)
+	_boss_music(boss.active and boss.act != "explode" and boss.act != "leave")  # whichever music fits now
 	ufo.leave()  # a UFO that was holding him goes, and he's back on the ground (D-136)
 	_set_lift(0.0)
 	_lift_v = 0.0
@@ -449,6 +450,7 @@ func _process(delta: float) -> void:
 		boss.update(tdt, dt)
 		if boss.active and boss.act == "done":
 			boss.active = false
+			_boss_music(false)  # (already back on the game music since the win or the escape: this is a safety net)
 			_next_wave()  # beaten or gone: on to the wave after the boss
 		ufo.update(tdt)
 		_update_lift(dt)
@@ -596,6 +598,7 @@ func start_boss() -> void:
 	_intro = ""
 	_intro_alone = false
 	var heli := fights % 2 == 1
+	_boss_music(true)
 	_banner = {"text": "BOSS!", "sub": "HELICOPTER!" if heli else "ROBO-CRAB!",
 		"sub_col": Config.color("missile") if heli else Config.color("bandana"), "age": 0.0}
 	Audio.sfx("click", 0.6)
@@ -609,6 +612,7 @@ func _on_boss_defeated(bonus: int) -> void:
 	score += bonus
 	score_changed.emit(score)
 	_banner = {"text": "BOSS DOWN!", "sub": "+%d" % bonus, "sub_col": Config.color("panel_edge"), "age": 0.0}
+	_boss_music(false)  # won: the game music comes back with the victory
 	_shake = T.SHAKE_TIME * 0.6
 	Audio.sfx("score", 0.8)
 	Audio.vibrate(40)
@@ -646,6 +650,13 @@ func _reward_drop() -> void:
 
 func _on_boss_escaped() -> void:
 	_banner = {"text": "IT GOT AWAY!", "sub": "", "sub_col": Color.WHITE, "age": 0.0}
+	_boss_music(false)
+
+
+## Boss fights have their own music (D-138): on when one starts, the game music again when it's won or gets away
+## (Config.MUSIC_BOSS "" = keep the game music). Audio.music ignores asking for the song already playing.
+func _boss_music(on: bool) -> void:
+	Audio.music(Config.MUSIC_BOSS if on and Config.MUSIC_BOSS != "" else Config.MUSIC_GAME)
 
 
 ## In a boss fight, a deflected shot bends toward the boss (forgivingly) and, reaching it, damages it. True if it

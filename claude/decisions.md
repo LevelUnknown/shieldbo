@@ -414,3 +414,15 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   laser keeps no body. Tesla: a ball of lightning: a two-ring cyan glow, an outlined cyan orb (its 12 px hit radius)
   with a white-hot core, four short jagged arcs that flick to new directions ~15 times a second (from its age and its
   own kinks: no random draws) and a trail of fading sparks; deflected, it fizzles (dim, flickering).
+
+### D-138 Boss fights have their own music
+- status: active
+- decided_by: Dai (2026-12-07, "for boss level, lets have boss level music")
+- implements: G-AUDIO, G-BOSS
+- references: D-125 (boss fights), T-AUDIO (Audio.music on the Music bus: the volume setting applies)
+- why: a boss fight should feel like a boss level. assets/sounds/boss_music.ogg is an original NES-style chiptune loop
+  (E minor, 150 BPM, 16 bars: pulse lead, pulse arpeggio, triangle bass, noise drums; 25.6 s), made by Claude with
+  tools/make_boss_music.py (a dev tool: not loaded by the game, kept out of exports). It is not Konami's music.
+  Config.MUSIC_BOSS ("" = keep the game music) plays from the "BOSS!" banner and the game music comes back when the
+  boss is beaten ("BOSS DOWN!") or gets away; after CONTINUE, whichever fits (a fight still on: boss music). Imported
+  with loop on.

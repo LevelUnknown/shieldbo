@@ -2,6 +2,8 @@ extends Node2D
 ## The jungle ground strip and the soldier standing on it, in chunky 8-px NES blocks (G-ART).
 ## Drawn once and only redrawn when the screen size changes. The soldier is a child node ("body") so he can
 ## blink while invulnerable and fall over at game over without the ground blinking or falling with him.
+## A UFO's tractor beam (D-136) lifts him (set_lift moves the body up); while he's off the ground his legs kick, the
+## body redrawn at 8 Hz only then, and he lands with a squash.
 
 const T = preload("res://game/tuning.gd")
 
@@ -28,6 +30,10 @@ const TAILS := [[-1, 1], [-2, 1], [-3, 2], [-1, 2], [-2, 3]]
 var body := Node2D.new()
 var _rect := Rect2(0, 0, 720, 1280)
 var _ground_y := 1140.0
+var _lift := 0.0  # how high a tractor beam holds him off the ground (D-136)
+var _kick := 0  # which leg is kicked out while he's lifted (0 = standing: none)
+var _kick_t := 0.0
+var landed := 0  # landings after a lift (public: the smoke test reads it)
 
 
 func _ready() -> void:
@@ -39,7 +45,7 @@ func _ready() -> void:
 func layout(rect: Rect2, ground_y: float) -> void:
 	_rect = rect
 	_ground_y = ground_y
-	body.position = Vector2(rect.get_center().x, ground_y)
+	body.position = Vector2(rect.get_center().x, ground_y - _lift)
 	queue_redraw()
 	body.queue_redraw()
 
@@ -47,6 +53,38 @@ func layout(rect: Rect2, ground_y: float) -> void:
 func reset() -> void:
 	body.rotation = 0.0
 	body.visible = true
+	body.scale = Vector2.ONE
+	set_lift(0.0)
+
+
+## Held h px off the ground by a tractor beam (0 = standing). Only moves the body; it's redrawn when he leaves or
+## touches the ground (the shadow) and, while lifted, at 8 Hz for his kicking legs.
+func set_lift(h: float) -> void:
+	var was := _lift
+	_lift = maxf(0.0, h)
+	body.position.y = _ground_y - _lift
+	if (was > 0.0) != (_lift > 0.0):
+		_kick = 1 if _lift > 0.0 else 0
+		_kick_t = 0.0
+		body.queue_redraw()
+
+
+## Back on the ground after a lift: a squash that springs back.
+func land() -> void:
+	landed += 1
+	body.scale = Vector2(1.25, 0.75)
+	var tw := body.create_tween()
+	tw.tween_property(body, "scale", Vector2.ONE, 0.25).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+
+
+func _process(delta: float) -> void:
+	if _lift <= 0.0:
+		return
+	_kick_t += delta
+	if _kick_t >= 0.125:  # 8 Hz: the legs kick one after the other
+		_kick_t = 0.0
+		_kick = -_kick
+		body.queue_redraw()
 
 
 func fall() -> void:
@@ -104,8 +142,9 @@ func _draw_body() -> void:
 	}
 	var rows := SPRITE.size()
 	var origin := Vector2(-4.0 * px, -rows * px)  # top-left of the grid, feet at (0, 0)
-	# A soft shadow on the ground under his boots
-	body.draw_rect(Rect2(-5.0 * px, -2.0, 10.0 * px, 6.0), Color(0, 0, 0, 0.35))
+	# A soft shadow on the ground under his boots (none while a beam holds him up)
+	if _lift <= 0.0:
+		body.draw_rect(Rect2(-5.0 * px, -2.0, 10.0 * px, 6.0), Color(0, 0, 0, 0.35))
 	# Pass 1: a black outline, like an NES sprite, by drawing every block slightly larger in black
 	var outline := Color(0, 0, 0, 0.9)
 	for cell in _cells():
@@ -134,4 +173,10 @@ func _cells() -> Array:
 				out.append([c, r, line[c]])
 	for t in TAILS:
 		out.append([t[0], t[1], "B"])
+	if _kick != 0:
+		# Lifted: one leg (the rows below the belt) kicks out a block sideways and up, the other hangs; they swap
+		for cell in out:
+			if cell[1] >= 11 and ((_kick > 0 and cell[0] < 4) or (_kick < 0 and cell[0] >= 4)):
+				cell[0] += -1 if cell[0] < 4 else 1
+				cell[1] -= 1
 	return out

@@ -6,7 +6,9 @@ extends Node2D
 ## ninja cats, and the heavy wave: cannon balls, snowballs (they freeze the shield, never hurt), rockfalls and fire
 ## arrows, and (D-124) paper planes, boomerangs, bowling balls, coconut monkeys, water balloons, bee swarms, lightning
 ## clouds and custard pies (they blind, never hurt). After every 5th wave a boss fight (D-125, game/boss.gd); from
-## wave 6 power-ups (D-126, game/powerups.gd) fall in the supply crate's slot. A clean block sends the threat back and scores; three hits and the soldier is down. Supply crates
+## wave 6 power-ups (D-126, game/powerups.gd) fall in the supply crate's slot. Blocked missiles and rockets go awry
+## and blow up in mid-air (D-134), setting off threats near them (D-135); on waves 8, 13, 18... a UFO lifts him in a
+## tractor beam (D-136, game/ufo.gd). A clean block sends the threat back and scores; three hits and the soldier is down. Supply crates
 ## (D-115) parachute in to heal him: don't block those. Animals are never hurt (D-122): they bounce off, run away
 ## or vanish in smoke.
 ##
@@ -19,6 +21,7 @@ extends Node2D
 ##
 ## Scene shape (built in code):  Gameplay
 ##                                 ├─ world    (shakes on a hit; input is read on the root so aim never jitters)
+##                                 │   ├─ ufo     (the UFO event, D-136: behind him, its beam too)
 ##                                 │   ├─ soldier (ground + soldier, drawn once)
 ##                                 │   ├─ shield  (drawn once, turned by rotation)
 ##                                 │   └─ fx      (threats, beams, sparks: redrawn every frame, at most ~15)
@@ -35,6 +38,7 @@ const Soldier = preload("res://game/soldier.gd")
 const Shield = preload("res://game/shield.gd")
 const Boss = preload("res://game/boss.gd")
 const PowerUps = preload("res://game/powerups.gd")
+const Ufo = preload("res://game/ufo.gd")
 # Shapes for the new threats, built once here instead of as fresh arrays every frame
 const NADE_OUTLINE := [Rect2(-11, -13, 22, 28), Rect2(-14, -9, 28, 20), Rect2(-7, -20, 14, 9), Rect2(2, -18, 9, 17)]
 const CRATE_DOME := [Rect2(-14, -16, 28, 6), Rect2(-26, -10, 52, 8), Rect2(-32, -2, 64, 10)]
@@ -121,6 +125,13 @@ var fx := Node2D.new()
 var overlay := Node2D.new()
 var boss: Boss = Boss.new()  # the boss fight (D-125): drawn under the threats, its HP bar on the overlay
 var power: PowerUps = PowerUps.new()  # the power-ups' timers and drawing (D-126)
+var ufo: Ufo = Ufo.new()  # the UFO event (D-136): drawn behind the soldier and the threats
+var lift := 0.0  # how high the UFO's beam holds him (public: the smoke test reads it)
+var ufo_bonus := 0  # the last UFO bonus paid (public: the smoke test reads it)
+var _lift_v := 0.0  # dropped by the beam: how fast he's falling
+var _ufo_wave := 0  # the wave that has had its UFO (one a wave)
+var _ufo_shot_in := 0.0  # the beam's next shot
+var _base_center := Vector2(360, 1070)  # the shield centre with him on the ground
 var fights := 0  # boss fights so far this run
 var boss_bonus := 0  # the last boss bonus paid (public: the smoke test reads it)
 var _spawn_hold := 0.0  # how long the next threat from the mix has been held for spacing (D-128)
@@ -153,6 +164,8 @@ var _born: Array[Dictionary] = []  # bullets, arrows and shurikens fired this fr
                                    # (reused, never reallocated)
 var _rings: Array[Dictionary] = []  # the red flash ring on a hit: {age}
 var _puffs: Array[Dictionary] = []  # smoke puffs where a ninja cat pops in or out: {pos, age}
+var _smoke: Array[Dictionary] = []  # smoke trails behind deflects going awry and a crashing UFO: {pos, age} (capped)
+var _booms: Array[Dictionary] = []  # an explosion's white flash: {pos, age}
 var _font: Font  # for the dog's "WOOF!", looked up once
 var frozen := 0.0  # seconds the shield stays frozen after a snowball (public: the smoke test reads it)
 var splat := 0.0  # seconds left of a custard pie's cream on the screen (public: the smoke test reads it)
@@ -172,6 +185,8 @@ var show_fps := false
 var _reticle_on := OS.has_feature("web")
 var _mouse_seen := false  # the last pointer was a real mouse (not a finger)
 var _mouse_at := Vector2.ZERO
+var _pointer := Vector2.INF  # where the finger or mouse last aimed from (INF: keys or no pointer): re-aimed when he
+                             # moves (a UFO's lift), so a still finger never leaves the shield on a stale angle (D-131)
 var _cursor_hidden := false  # a frame-rate readout: the web build with ?fps in the address, or F3 anywhere
 var _fps_log_t := 0.0
 
@@ -184,6 +199,7 @@ func _ready() -> void:
 	if OS.has_feature("web") and Engine.has_singleton("JavaScriptBridge"):
 		show_fps = bool(JavaScriptBridge.eval("new URLSearchParams(window.location.search).has('fps')", true))
 	add_child(world)
+	world.add_child(ufo)  # first: its tractor beam shines behind the soldier and his shield, not over them
 	world.add_child(soldier)
 	world.add_child(shield)
 	world.add_child(boss)
@@ -195,6 +211,10 @@ func _ready() -> void:
 	boss.defeated.connect(_on_boss_defeated)
 	boss.escaped.connect(_on_boss_escaped)
 	power.shield = shield
+	ufo.smoke = _add_smoke
+	ufo.boom = _explode
+	ufo.downed.connect(_on_ufo_downed)
+	ufo.bored.connect(_on_ufo_bored)
 	_font = UI.font(true)
 	if _font == null:
 		_font = ThemeDB.fallback_font
@@ -208,11 +228,13 @@ func _layout() -> void:
 	# stretch "expand": the visible area can be wider or taller than 720x1280, so place everything from it
 	_rect = get_viewport().get_visible_rect()
 	var ground_y := _rect.end.y - T.GROUND_H
-	_center = Vector2(_rect.get_center().x, ground_y - T.SHIELD_CENTER_UP)
+	_base_center = Vector2(_rect.get_center().x, ground_y - T.SHIELD_CENTER_UP)
+	_center = _base_center - Vector2(0, lift)  # (a UFO's beam may be holding him up)
 	_safe_top = UI.safe_top()
 	soldier.layout(_rect, ground_y)
 	shield.position = _center
-	boss.layout(_rect, _center, _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR)
+	boss.layout(_rect, _base_center, _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR)
+	ufo.layout(_rect, _base_center, ground_y)
 
 
 # ---------------------------------------------------------------- the contract
@@ -234,6 +256,9 @@ func continue_game() -> void:
 	cream = 0.0
 	power.clear()
 	boss.hold(T.CONTINUE_GRACE)  # a boss fight resumes where it was, after the same grace (its held attack dropped)
+	ufo.leave()  # a UFO that was holding him goes, and he's back on the ground (D-136)
+	_set_lift(0.0)
+	_lift_v = 0.0
 	_pending_kind = ""  # nothing from before the fall still waiting to come in
 	_spawn_hold = 0.0
 	_landed.clear()
@@ -257,6 +282,7 @@ func aim_at(pos: Vector2) -> void:
 	aim = aim_target
 	shield.rotation = aim
 	_dragged = true
+	_pointer = Vector2.INF
 
 
 func clear_threats() -> void:
@@ -284,6 +310,7 @@ func _unhandled_input(e: InputEvent) -> void:
 			at = st.position
 		elif not st.pressed and st.index == _touch:
 			_touch = -1
+			_pointer = Vector2.INF  # lifted: the shield stays where it was
 	elif e is InputEventScreenDrag:
 		if (e as InputEventScreenDrag).index == _touch:
 			at = e.position
@@ -298,6 +325,16 @@ func _unhandled_input(e: InputEvent) -> void:
 	if at == Vector2.INF:
 		return
 	at = get_canvas_transform().affine_inverse() * at
+	_pointer = at
+	aim_target = _aim_for(at)
+	# A press or drag has aimed; so has a mouse or trackpad hovering the shield well off straight up (the web plays by
+	# hovering, and the onboarding hand must fade for those players too, not just resting where the cursor came in)
+	if real or (_mouse_seen and absf(aim_target + PI / 2.0) > T.HOVER_AIMED):
+		_dragged = true
+
+
+## Where the shield points for a pointer at `at`.
+func _aim_for(at: Vector2) -> float:
 	# The shield points at the finger or pointer (D-101), with one rule for down by the soldier (D-131), where fingers
 	# rest on him and trackpads rest in the grass: a pointer lower than a "lift" line counts as if it were on it. The
 	# line is AIM_LIFT above his shoulders straight above him and comes down to them AIM_REACH to either side. So on
@@ -307,11 +344,7 @@ func _unhandled_input(e: InputEvent) -> void:
 	# One formula, so nothing jumps anywhere, and no dead zone (a finger on him works).
 	var v := at - _center
 	v.y = minf(v.y, -T.AIM_LIFT * maxf(0.0, 1.0 - absf(v.x) / T.AIM_REACH))
-	aim_target = _clamp_aim(v.angle())
-	# A press or drag has aimed; so has a mouse or trackpad hovering the shield well off straight up (the web plays by
-	# hovering, and the onboarding hand must fade for those players too, not just resting where the cursor came in)
-	if real or (_mouse_seen and absf(aim_target + PI / 2.0) > T.HOVER_AIMED):
-		_dragged = true
+	return _clamp_aim(v.angle())
 
 
 func _keyboard_aim(dt: float) -> void:
@@ -330,9 +363,11 @@ func _keyboard_aim(dt: float) -> void:
 		# Keys stop at the spawn band: nothing ever comes from flatter than that, so going further only costs time
 		aim_target = clampf(from + dir * T.KEY_TURN_SPEED * dt, -PI + T.SPAWN_EDGE_ANGLE, -T.SPAWN_EDGE_ANGLE)
 		_dragged = true
+		_pointer = Vector2.INF  # keys aim now: a lift won't re-aim from an old pointer
 	elif Input.is_physical_key_pressed(KEY_UP) or Input.is_physical_key_pressed(KEY_W):
 		aim_target = -PI / 2.0
 		_dragged = true
+		_pointer = Vector2.INF
 
 
 func _show_crosshair(on: bool) -> void:
@@ -415,6 +450,8 @@ func _process(delta: float) -> void:
 		if boss.active and boss.act == "done":
 			boss.active = false
 			_next_wave()  # beaten or gone: on to the wave after the boss
+		ufo.update(tdt)
+		_update_lift(dt)
 		_update_waves(tdt)
 		_update_threats(tdt)
 		if _reward_due:
@@ -425,6 +462,9 @@ func _process(delta: float) -> void:
 			invuln -= dt
 			# Blink at 12 Hz while nothing can hurt him
 			soldier.body.visible = invuln <= 0.0 or int(invuln * 24.0) % 2 == 0
+	else:
+		ufo.update(dt)  # one leaving when he fell flies on off under the game over card...
+		_update_lift(dt)  # ...and he drops to the ground
 	fx.queue_redraw()
 	overlay.queue_redraw()
 
@@ -434,6 +474,8 @@ func _age_effects(dt: float) -> void:
 	for s in _sparks:
 		s["age"] += dt
 	_sparks = _sparks.filter(func(s: Dictionary) -> bool: return s["age"] < 0.3)
+	if _sparks.size() > T.SPARKS_MAX:
+		_sparks = _sparks.slice(_sparks.size() - T.SPARKS_MAX)  # (chain reactions can make a lot: the oldest go)
 	for r in _rings:
 		r["age"] += dt
 	_rings = _rings.filter(func(r: Dictionary) -> bool: return r["age"] < 0.4)
@@ -446,6 +488,18 @@ func _age_effects(dt: float) -> void:
 		_puffs[i]["age"] += dt
 		if _puffs[i]["age"] >= T.PUFF_TIME:
 			_puffs.remove_at(i)
+		i -= 1
+	i = _smoke.size() - 1
+	while i >= 0:  # the same for smoke trails and explosion flashes
+		_smoke[i]["age"] += dt
+		if _smoke[i]["age"] >= T.SMOKE_TIME:
+			_smoke.remove_at(i)
+		i -= 1
+	i = _booms.size() - 1
+	while i >= 0:
+		_booms[i]["age"] += dt
+		if _booms[i]["age"] >= T.BOOM_TIME:
+			_booms.remove_at(i)
 		i -= 1
 	_hint_t += dt
 	if _dragged and blocked > 0 and hint_alpha > 0.0:
@@ -469,6 +523,16 @@ func _update_waves(dt: float) -> void:
 	if boss.active:
 		# A boss fight (D-125): no normal spawns, the boss does the attacking. A CONTINUE's grace still runs out.
 		_break_left = maxf(0.0, _break_left - dt)
+		return
+	if ufo.active:
+		# The UFO event (D-136): the wave's clock waits; while the beam holds him only its own shots come
+		_break_left = maxf(0.0, _break_left - dt)
+		_ufo_shots(dt)
+		return
+	if _ufo_due():
+		# Its time has come: nothing new from the mix (and the clock waits) until the sky is clear, then it comes
+		if _alive_in() == 0 and _break_left <= 0.0:
+			start_ufo()
 		return
 	if wave == 1:
 		# Onboarding (D-107): slow missiles from alternating sides, one at a time; the wave ends on blocks, not time
@@ -587,15 +651,134 @@ func _on_boss_escaped() -> void:
 ## In a boss fight, a deflected shot bends toward the boss (forgivingly) and, reaching it, damages it. True if it
 ## hit (then it's spent).
 func _home_to_boss(t: Dictionary, dt: float) -> bool:
+	if _home_to(t, dt, boss.position, boss.hit_radius()):
+		boss.hit(float(T.BOSS_DAMAGE.get(t["kind"], 1.0)), t["pos"])  # by kind: a burst's bullets 1 together, a rocket 2
+		return true
+	return false
+
+
+## A deflected shot bends toward `at` (forgivingly, BOSS_HOME_TURN). True once it's within `radius` of it.
+func _home_to(t: Dictionary, dt: float, at: Vector2, radius: float) -> bool:
 	var pos: Vector2 = t["pos"]
-	var to := boss.position - pos
-	if to.length() <= boss.hit_radius():
-		boss.hit(float(T.BOSS_DAMAGE.get(t["kind"], 1.0)), pos)  # by kind: a burst's bullets 1 together, a rocket 2
+	var to := at - pos
+	if to.length() <= radius:
 		return true
 	var vel: Vector2 = t["vel"]
 	var turn := clampf(angle_difference(vel.angle(), to.angle()), -T.BOSS_HOME_TURN * dt, T.BOSS_HOME_TURN * dt)
 	t["vel"] = vel.rotated(turn)
 	return false
+
+
+## Something for deflects to home in on right now: a boss in its fight, or a UFO holding him in its beam.
+func _enemy_up() -> bool:
+	return boss.fighting() or ufo.holding()
+
+
+# ---------------------------------------------------------------- the UFO (D-136)
+## Is this wave one with a UFO (UFO_FIRST, then every UFO_EVERY)? Never wave 1, never a boss wave. Public: the test.
+func ufo_wave(w: int) -> bool:
+	return w >= T.UFO_FIRST and (w - T.UFO_FIRST) % T.UFO_EVERY == 0 and w % T.BOSS_EVERY != 0
+
+
+## Its time has come this wave: the wave's solo intro is over, UFO_AFTER in, and it hasn't been yet.
+func _ufo_due() -> bool:
+	return ufo_wave(wave) and _ufo_wave != wave and _intro == "" and not _intro_alone and _wave_time >= T.UFO_AFTER \
+		and not boss.active
+
+
+## The UFO comes in (public: the smoke test starts one directly).
+func start_ufo() -> void:
+	_ufo_wave = wave
+	_pending_kind = ""
+	_spawn_hold = 0.0
+	_ufo_shot_in = 0.6  # (counts down only while the beam holds him: the first shot 0.6 s into the beam)
+	ufo.begin()
+	_banner = {"text": "UFO!", "sub": "HIT THE UFO!", "sub_col": Config.color("good"), "age": 0.0}
+	Audio.sfx("click", 0.6)
+	Services.track("ufo", {"wave": wave})
+
+
+## While the beam holds him: a missile, rocket or Tesla bolt every UFO_SHOT_EVERY, spaced like the mix (D-128).
+func _ufo_shots(dt: float) -> void:
+	if not ufo.holding():
+		return
+	_ufo_shot_in -= dt
+	if _ufo_shot_in > 0.0:
+		return
+	var kind: String = T.UFO_KINDS[rng.randi() % T.UFO_KINDS.size()]
+	if spawn_spaced(kind, NAN, T.SPAWN_RETRY).is_empty():
+		_ufo_shot_in = T.SPAWN_RETRY  # held for spacing: tried again in a moment
+	else:
+		_ufo_shot_in = T.UFO_SHOT_EVERY
+
+
+func _on_ufo_downed(bonus: int) -> void:
+	if not running:
+		return
+	ufo_bonus = bonus
+	score += bonus
+	score_changed.emit(score)
+	_banner = {"text": "UFO DOWN!", "sub": "", "sub_col": Config.color("panel_edge"), "age": 0.0}  # the "+25" pops beside the saucer instead
+	_pops.append({"pos": ufo.position + Vector2(130, -30), "age": 0.0, "text": "+%d" % bonus,
+		"col": Config.color("panel_edge")})
+	_shake = T.SHAKE_TIME * 0.6
+	Audio.sfx("score", 0.8)
+	Audio.vibrate(40)
+
+
+## Not shot down in time: it waves goodbye (nothing was lost: a 7-year-old shouldn't think he did something wrong).
+func _on_ufo_bored() -> void:
+	if running:
+		_pops.append({"pos": ufo.position + Vector2(0, -80), "age": 0.0, "text": "BYE!", "col": Config.color("good")})
+
+
+## The beam lifts him (eased, over UFO_LIFT_TIME); once it lets go he falls under gravity and lands with a squash, a
+## puff of dust and a little shake. dt is real time: he isn't slowed by slow motion.
+func _update_lift(dt: float) -> void:
+	if ufo.holding():
+		var k := clampf(ufo.beam_t / T.UFO_LIFT_TIME, 0.0, 1.0)
+		_lift_v = 0.0
+		_set_lift(T.UFO_LIFT * (1.0 - (1.0 - k) * (1.0 - k)))
+	elif lift > 0.0:
+		_lift_v += T.UFO_FALL_G * dt
+		_set_lift(maxf(0.0, lift - _lift_v * dt))
+		if lift <= 0.0:
+			_lift_v = 0.0
+			soldier.land()
+			var feet := Vector2(_center.x, _ground_y())
+			_dust(feet + Vector2(-24, 0))
+			_dust(feet + Vector2(24, 0))
+			_shake = maxf(_shake, T.SHAKE_TIME * 0.4)
+			Audio.sfx("click", 0.5)
+
+
+## He's h px off the ground: the shield centre, the shield and the soldier move with him, and straight shots on their
+## way re-aim at where he is now (so the lift never makes a shot miss him, or come in from somewhere unfair).
+func _set_lift(h: float) -> void:
+	if h == lift:
+		return
+	lift = h
+	_center = _base_center - Vector2(0, h)
+	shield.position = _center
+	soldier.set_lift(h)
+	_arr_ok = false
+	_retarget_straight()
+	if _pointer != Vector2.INF:
+		aim_target = _aim_for(_pointer)  # a still finger keeps pointing where it is as he rises or falls: no jump
+
+
+func _retarget_straight() -> void:
+	for t in threats:
+		if t["state"] != "in" or t.has("way") or t.get("dead", false):
+			continue
+		match t["kind"]:
+			"missile", "rocket", "bullet":
+				var v: Vector2 = t["vel"]
+				t["vel"] = (_center - (t["pos"] as Vector2)).normalized() * v.length()
+			"tesla":
+				var v: Vector2 = t["vel"]
+				t["vel"] = (_center - (t["core"] as Vector2)).normalized() * v.length()
+
 
 
 ## How long the current wave lasts: WAVE_LENGTH, and WAVE_LENGTH_LATE from wave LATE_FROM on (D-124).
@@ -610,7 +793,7 @@ func _update_crate(dt: float) -> void:
 	var hurt := hp < T.MAX_HP
 	if wave < T.CRATE_FROM_WAVE or (not hurt and wave < T.POWERUP_FROM_WAVE):
 		return
-	if _break_left > 0.0 or _intro != "" or _intro_alone or boss.active:
+	if _break_left > 0.0 or _intro != "" or _intro_alone or boss.active or ufo.active:
 		return  # (a boss fight pays its own reward parachute when it's beaten: _reward_drop)
 	for t in threats:
 		if t["kind"] == "crate":
@@ -1099,7 +1282,7 @@ func _lob(from: Vector2, to: Vector2, secs: float, g: float) -> Vector2:
 
 
 func _ground_y() -> float:
-	return _center.y + T.SHIELD_CENTER_UP
+	return _center.y + T.SHIELD_CENTER_UP + lift  # (the ground stays put when a UFO lifts him)
 
 
 func _pick_kind() -> String:
@@ -1622,6 +1805,13 @@ func _update_threats(dt: float) -> void:
 		if t.get("dead", false):
 			gone.append(t)  # swept away by a hit this frame
 			continue
+		if t.has("chain_fuse"):
+			# Caught in a blast (D-135): it goes off in a moment, harmless, right where it is
+			t["chain_fuse"] = float(t["chain_fuse"]) - dt
+			if float(t["chain_fuse"]) <= 0.0:
+				_chain_pop(t)
+				gone.append(t)
+			continue
 		t["age"] += dt
 		var kind: String = t["kind"]
 		if kind == "laser":
@@ -1718,14 +1908,36 @@ func _update_threats(dt: float) -> void:
 			t["pos"] = (t["pos"] as Vector2) + vel * dt
 		var pos: Vector2 = t["pos"]
 		if t["state"] == "out":
-			# Deflected: harmless, just fly off and vanish past the edge (a grenade blows up in the air first). In a
-			# boss fight it bends toward the boss instead, and hurts it if it gets there (D-125).
-			if boss.fighting() and kind != "crate" and _home_to_boss(t, dt):
+			# Deflected: harmless. In a boss fight it bends toward the boss, and hurts it if it gets there (D-125); with
+			# a UFO's beam on, toward the UFO (D-136). Otherwise a missile or rocket goes awry: it tumbles, smokes and
+			# blows up in mid-air (D-134), setting off threats near it (D-135); a grenade blows up on its own fuse.
+			# The rest just fly off and vanish past the edge.
+			if kind != "crate" and _home_out(t, dt):
+				if t.has("smoke_in"):
+					_explode(pos, false)  # (no chain reactions in a fight)
 				gone.append(t)
 				continue
+			if t.has("smoke_in"):
+				t["smoke_in"] = float(t["smoke_in"]) - dt
+				if float(t["smoke_in"]) <= 0.0:
+					t["smoke_in"] = T.SMOKE_EVERY
+					_add_smoke(pos - (t["vel"] as Vector2).normalized() * 16.0)
+			if t.has("fuse"):
+				_tumble(t, dt)
+				# (a backstop: one about to leave the screen blows up at its edge, never vanishes silently)
+				if float(t["age"]) - float(t["block_t"]) >= float(t["fuse"]) or pos.y >= _ground_y() \
+						or not _rect.has_point(pos):
+					pos = Vector2(clampf(pos.x, _rect.position.x + 4.0, _rect.end.x - 4.0),
+						clampf(pos.y, _rect.position.y + 4.0, _rect.end.y - 4.0))
+					t["boom_t"] = t["age"]
+					t["boom_at"] = pos
+					_explode(pos, true)
+					gone.append(t)
+					continue
 			if kind == "grenade" and (float(t["age"]) - float(t["out_at"]) >= T.GRENADE_OUT_FUSE \
 					or pos.y >= _ground_y()):
-				_blast(pos)
+				t["boom_t"] = t["age"]
+				_explode(pos, true)
 				gone.append(t)
 			elif not _rect.grow(T.OFFSCREEN_MARGIN).has_point(pos):
 				gone.append(t)
@@ -1807,6 +2019,11 @@ func _deflect(t: Dictionary) -> void:
 	var n := ((t["pos"] as Vector2) - _center).normalized()
 	var heavy: bool = t["kind"] == "ball"  # a cannon ball thuds away slower than it came
 	var v: Vector2 = (t["vel"] as Vector2).bounce(n) * (T.CANNON_DEFLECT if heavy else T.DEFLECT_SPEED_MULT)
+	if t["kind"] in T.AWRY_KINDS:
+		t["mirror"] = v.angle()  # (the smoke test checks how far off a neat bounce it went)
+		t["smoke_in"] = 0.0  # it trails smoke from now on
+		if not _enemy_up():
+			v = _awry(t, v, n)
 	if t["kind"] == "grenade":
 		# Flung well clear (it falls only gently from now on) rather than dropped back on his head
 		v = v.normalized() * maxf(v.length(), T.GRENADE_DEFLECT_MIN)
@@ -1961,6 +2178,113 @@ func _hop(pos: Vector2, speed: float, m: float, g: float) -> Vector2:
 			best = v
 			best_err = err
 	return best
+
+
+## A blocked missile, rocket or homing missile goes awry (D-134): knocked AWRY_TURN_MIN..MAX off the neat bounce either
+## way, but always heading away from him; faster; tumbling, wobbling and drooping; and a fuse to blow up in mid-air.
+func _awry(t: Dictionary, v: Vector2, n: Vector2) -> Vector2:
+	var turn := rng.randf_range(T.AWRY_TURN_MIN, T.AWRY_TURN_MAX) * (1.0 if rng.randf() < 0.5 else -1.0)
+	var dir := v.normalized().rotated(turn)
+	if dir.dot(n) < T.AWRY_OUTWARD:
+		dir = (dir + n).normalized()  # never flat along the shield or back at him
+	var speed := minf(T.AWRY_SPEED_CAP, (v.length() / T.DEFLECT_SPEED_MULT) * rng.randf_range(T.AWRY_SPEED_MIN,
+		T.AWRY_SPEED_MAX))
+	# It must blow up where it can be seen: the fuse is at most AWRY_EDGE_FUSE of its time to the screen edge
+	var from := _center + n * (T.SHIELD_RADIUS + float(t["r"]) + 1.0)
+	var to_edge := _ray_from(from, dir, _rect) / speed
+	t["fuse"] = minf(rng.randf_range(T.AWRY_FUSE_MIN, T.AWRY_FUSE_MAX), T.AWRY_EDGE_FUSE * to_edge)
+	t["spin"] = rng.randf_range(T.AWRY_SPIN_MIN, T.AWRY_SPIN_MAX) * (1.0 if rng.randf() < 0.5 else -1.0)
+	t["spin_ang"] = dir.angle()
+	t["wob"] = rng.randf_range(T.AWRY_WOB_MIN, T.AWRY_WOB_MAX)
+	t["awry_ang"] = dir.angle()  # (the smoke test reads it)
+	return dir * speed
+
+
+## How far from `from` along dir until it leaves box.
+func _ray_from(from: Vector2, dir: Vector2, box: Rect2) -> float:
+	var d := INF
+	if dir.x > 0.001:
+		d = minf(d, (box.end.x - from.x) / dir.x)
+	elif dir.x < -0.001:
+		d = minf(d, (box.position.x - from.x) / dir.x)
+	if dir.y < -0.001:
+		d = minf(d, (box.position.y - from.y) / dir.y)
+	elif dir.y > 0.001:
+		d = minf(d, (box.end.y - from.y) / dir.y)
+	return maxf(0.0, d) if d < INF else 600.0
+
+
+## One frame of an awry deflect: its heading wobbles, it droops a little, it tumbles, and it keeps heading away from
+## him (it never comes back into the shield ring).
+func _tumble(t: Dictionary, dt: float) -> void:
+	var out := float(t["age"]) - float(t["block_t"])
+	var v: Vector2 = t["vel"]
+	v = v.rotated(sin(out * float(t["wob"])) * T.AWRY_WOB_TURN * dt)
+	v.y += T.AWRY_GRAVITY * dt
+	var away := ((t["pos"] as Vector2) - _center).normalized()
+	var radial := v.dot(away)
+	if radial < T.AWRY_OUTWARD * v.length():
+		v += away * (T.AWRY_OUTWARD * v.length() - radial)
+	t["vel"] = v
+	t["spin_ang"] = float(t["spin_ang"]) + float(t["spin"]) * dt
+
+
+## A deflect heading for the enemy in a fight (the boss, D-125, or a UFO, D-136). True once it got there (it's spent).
+func _home_out(t: Dictionary, dt: float) -> bool:
+	if boss.fighting():
+		return not t.has("fuse") and _home_to_boss(t, dt)  # (one that went awry before the fight began just blows up)
+	if ufo.holding() and not t.has("fuse") and _home_to(t, dt, ufo.position, ufo.hit_radius()):
+		var left := ufo.hit()
+		Audio.vibrate(25)
+		if left > 0:
+			_pops.append({"pos": ufo.position + Vector2(0, -70), "age": 0.0, "text": "HIT! %d MORE" % left,
+				"col": Config.color("good")})
+		return true
+	return false
+
+
+## A puff of smoke in a trail (capped at SMOKE_MAX: the oldest goes).
+func _add_smoke(at: Vector2) -> void:
+	if _smoke.size() >= T.SMOKE_MAX:
+		_smoke.remove_at(0)
+	_smoke.append({"pos": at, "age": 0.0})
+
+
+## A mid-air explosion (D-134): sparks and a white flash. With chain on (not in a boss fight), incoming threats within
+## CHAIN_RADIUS are set off a moment later, each as the n-th link (D-135).
+func _explode(at: Vector2, chain: bool, n: int = 1) -> void:
+	_blast(at)
+	if _booms.size() >= T.BOOMS_MAX:
+		_booms.remove_at(0)
+	_booms.append({"pos": at, "age": 0.0})
+	Audio.sfx("miss", rng.randf_range(0.45, 0.6), -6.0)  # a low boom, not the hit sound's pitch
+	if not chain or boss.active:
+		return
+	for t in threats:
+		if t["state"] != "in" or t.get("dead", false) or t.has("chain_fuse") or not (t["kind"] in T.CHAINABLE) \
+				or float(t.get("wait", 0.0)) > 0.0:
+			continue
+		if (t["pos"] as Vector2).distance_to(at) <= T.CHAIN_RADIUS:
+			t["chain_fuse"] = T.CHAIN_FUSE + T.CHAIN_STEP * n
+			t["chain_n"] = n + 1
+
+
+## A threat caught in a blast goes off (D-135): +CHAIN_POINTS, not a block (the streak and Blocked don't change),
+## and "CHAIN xN" pops up in gold where it went.
+func _chain_pop(t: Dictionary) -> void:
+	var at: Vector2 = t["pos"]
+	var n := int(t["chain_n"])
+	_explode(at, true, n)
+	if not running:
+		return
+	score += T.CHAIN_POINTS
+	score_changed.emit(score)
+	_pops.append({"pos": at, "age": 0.0, "text": "CHAIN x%d" % n, "col": Config.color("panel_edge"), "cross": false})
+
+
+## Test hook: an explosion at `at`, as if a deflect blew up there.
+func detonate_at(at: Vector2) -> void:
+	_explode(at, true)
 
 
 ## A grenade going off harmlessly (blocked, or fizzled): a ring of fire-coloured sparks.
@@ -2997,7 +3321,7 @@ func _on_block(at: Vector2, base: int, boing: bool = false) -> void:
 	score_changed.emit(score)
 	Audio.sfx("score", 1.0 + minf(streak, 10) * 0.03)
 	Audio.vibrate(15)
-	shield.flash()
+	shield.flash(angle_difference(aim, (at - _center).angle()))  # the shimmer jumps to where it landed
 	if boing:
 		Audio.sfx("click", 1.3)  # boing
 	for i in 8:
@@ -3057,6 +3381,7 @@ func _die() -> void:
 	splat = 0.0
 	cream = 0.0
 	power.clear()
+	ufo.leave()  # a UFO holding him lets go and flies off (D-136); he drops to the ground (_update_lift) as he falls
 	soldier.body.visible = true
 	soldier.fall()
 	shield.create_tween().tween_property(shield, "modulate:a", 0.0, 0.3)
@@ -3093,6 +3418,12 @@ func _draw_fx() -> void:
 		if k < 0.5:
 			var w := 40.0 * (1.0 - k)
 			fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(Config.color("text"), 0.7 * (1.0 - 2.0 * k)))
+	var smoke := Config.color("muted")
+	for p in _smoke:
+		# Smoke trails (D-134): a grey block growing and fading where the deflect was a moment ago
+		var k: float = p["age"] / T.SMOKE_TIME
+		var sz := 8.0 + 16.0 * k
+		fx.draw_rect(Rect2((p["pos"] as Vector2) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), Color(smoke, 0.6 * (1.0 - k)))
 	for t in threats:
 		match t["kind"]:
 			"missile":
@@ -3167,6 +3498,13 @@ func _draw_fx() -> void:
 		_draw_frost()
 	if cream > 0.0:
 		_draw_cream()
+	for b in _booms:
+		# A mid-air explosion's flash (D-134): a white-hot block in a fire-coloured one, shrinking away
+		var k: float = b["age"] / T.BOOM_TIME
+		var w := 54.0 * (1.0 - 0.5 * k)
+		var c: Vector2 = b["pos"]
+		fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(Config.color("fire"), 0.8 * (1.0 - k)))
+		fx.draw_rect(Rect2(c - Vector2(w, w) * 0.3, Vector2(w, w) * 0.6), Color(1, 1, 1, 1.0 - k))
 	for s in _sparks:
 		var k: float = s["age"] / 0.3
 		var dir := Vector2.from_angle(s["ang"])
@@ -3201,9 +3539,13 @@ func _flicker(t: Dictionary) -> float:
 	return fposmod(sin(floorf(_clock * 20.0) * 12.9898 + float(t["phase"]) * 78.233) * 43758.5453, 1.0)
 
 
+## Which way to draw a missile or rocket: along its flight, or tumbling once a deflect has gone awry (D-134).
+func _heading(t: Dictionary) -> float:
+	return float(t["spin_ang"]) if t.has("spin_ang") else (t["vel"] as Vector2).angle()
+
+
 func _draw_missile(t: Dictionary) -> void:
-	var v: Vector2 = t["vel"]
-	fx.draw_set_transform(t["pos"], v.angle(), Vector2(1.3, 1.3))  # the smallest threat: drawn a bit bigger
+	fx.draw_set_transform(t["pos"], _heading(t), Vector2(1.3, 1.3))  # the smallest threat: drawn a bit bigger
 	var trail := 10.0 + 10.0 * _flicker(t)
 	fx.draw_rect(Rect2(-13.0 - trail, -4, trail, 8), Config.color("fire"))
 	fx.draw_rect(Rect2(-13.0 - trail * 0.5, -2, trail * 0.5, 4), Color(1, 1, 0.75))
@@ -3215,8 +3557,7 @@ func _draw_missile(t: Dictionary) -> void:
 
 
 func _draw_rocket(t: Dictionary) -> void:
-	var v: Vector2 = t["vel"]
-	fx.draw_set_transform(t["pos"], v.angle(), Vector2.ONE)
+	fx.draw_set_transform(t["pos"], _heading(t), Vector2.ONE)
 	var flame := 18.0 + 22.0 * _flicker(t) * clampf(float(t["speed"]) / T.ROCKET_MAX, 0.4, 1.0)
 	fx.draw_rect(Rect2(-20.0 - flame, -6, flame, 12), Config.color("fire"))
 	fx.draw_rect(Rect2(-20.0 - flame * 0.6, -3, flame * 0.6, 6), Color(1, 1, 0.75))
@@ -3379,8 +3720,7 @@ func _draw_bullet(t: Dictionary) -> void:
 func _draw_homing(t: Dictionary) -> void:
 	# The plain missile's shape in rocket red, with a seeker light in the nose: it blinks while hunting for a gap
 	# and burns solid once locked on (from then on it flies straight). A blocked one goes dark.
-	var v: Vector2 = t["vel"]
-	fx.draw_set_transform(t["pos"], v.angle(), Vector2(1.3, 1.3))
+	fx.draw_set_transform(t["pos"], _heading(t), Vector2(1.3, 1.3))
 	var trail := 10.0 + 10.0 * _flicker(t)
 	fx.draw_rect(Rect2(-13.0 - trail, -4, trail, 8), Config.color("fire"))
 	fx.draw_rect(Rect2(-13.0 - trail * 0.5, -2, trail * 0.5, 4), Color(1, 1, 0.75))
@@ -4041,8 +4381,8 @@ func _draw_banner() -> void:
 	var font := UI.font(true)
 	if font == null:
 		font = ThemeDB.fallback_font
-	var at := Vector2(_rect.get_center().x, _rect.position.y + _rect.size.y * 0.42)
-	overlay.draw_set_transform(at, 0.0, Vector2(pop, pop))
+	var at := Vector2(_rect.get_center().x, _rect.position.y + _rect.size.y * (0.42 if not ufo.active else 0.24))
+	overlay.draw_set_transform(at, 0.0, Vector2(pop, pop))  # (higher while a UFO hovers, so it doesn't cover it)
 	var w := 700.0
 	overlay.draw_string(font, Vector2(-w / 2.0 + 4, 4), _banner["text"], HORIZONTAL_ALIGNMENT_CENTER, w, 72,
 		Color(Config.color("bandana"), alpha))

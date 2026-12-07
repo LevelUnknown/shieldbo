@@ -459,3 +459,58 @@ const CONTINUE_GRACE := 1.5
 const HIT_CLEAR_RADIUS := 220.0  # a hit clears the threats right next to the soldier, so hits never chain
 const SHAKE_PX := 10.0
 const SHAKE_TIME := 0.25
+
+# ---------------------------------------------------------------- deflects go awry (D-134) and chain reactions (D-135)
+# A blocked missile, rocket or homing missile doesn't fly back neat as a mirror: it's knocked off line, tumbles,
+# smokes, droops and blows up in mid-air a moment later, always heading away from him. In a fight (boss, UFO) it
+# still homes in on the enemy instead (D-125): smoke but no tumble, blowing up where it hits.
+const AWRY_KINDS := ["missile", "rocket", "homing"]
+const AWRY_TURN_MIN := 15.0 * DEG  # knocked this far off the mirror bounce, either way, at random...
+const AWRY_TURN_MAX := 60.0 * DEG
+const AWRY_OUTWARD := 0.35  # ...but never flatter than this (dot with the way out from him): it always heads away
+const AWRY_SPEED_MIN := 1.15  # flies off this many times as fast as it came (DEFLECT_SPEED_MULT for the rest)
+const AWRY_SPEED_MAX := 1.6
+const AWRY_FUSE_MIN := 0.5  # blows up this long after the block
+const AWRY_FUSE_MAX := 1.2
+const AWRY_SPIN_MIN := 5.0  # rad/s it tumbles (drawing only), either way
+const AWRY_SPIN_MAX := 11.0
+const AWRY_WOB_MIN := 9.0  # its heading wobbles at this many rad/s of phase...
+const AWRY_WOB_MAX := 15.0
+const AWRY_WOB_TURN := 2.2  # ...turning at most this fast (rad/s)
+const AWRY_GRAVITY := 200.0  # a gentle droop
+const SMOKE_EVERY := 0.06  # a smoke puff behind each smoking deflect this often...
+const SMOKE_MAX := 40  # ...at most this many on screen (the oldest goes first)
+const SMOKE_TIME := 0.45
+const BOOM_TIME := 0.18  # an explosion's white flash
+# A deflect blowing up in mid-air sets off incoming threats within CHAIN_RADIUS, a moment later each (and theirs
+# set off theirs). Animals, emitters, drops and debris are never set off (D-122). Off in a boss fight.
+const CHAIN_RADIUS := 90.0
+const CHAIN_FUSE := 0.06  # the n-th link in a chain goes off CHAIN_FUSE + CHAIN_STEP x n after the one before
+const CHAIN_STEP := 0.05
+const CHAIN_POINTS := 2  # each one set off (not a block: the streak and Blocked don't change)
+const CHAINABLE := ["missile", "rocket", "homing", "grenade", "bullet", "tesla", "shuriken", "arrow", "coconut", "plane"]
+
+# ---------------------------------------------------------------- the UFO (D-136): game/ufo.gd
+# Mid-wave on waves UFO_FIRST, +UFO_EVERY... (never a boss wave: 8, 13, 18... are never multiples of BOSS_EVERY), once
+# the wave's solo intro is done, UFO_AFTER into the wave, with the sky clear: a flying saucer lifts the hero in a
+# tractor beam. Shots keep coming (at where he is now); deflects home in on the UFO; UFO_HP hits and it crashes
+# (UFO_BONUS). Not beaten in UFO_TIME, it gets bored and flies off (no penalty). The wave's clock waits meanwhile.
+const UFO_FIRST := 8
+const UFO_EVERY := 5
+const UFO_AFTER := 6.0
+const UFO_ENTER := 1.5  # flying in
+const UFO_LIFT := 160.0  # px he's lifted...
+const UFO_LIFT_TIME := 1.2  # ...over this long
+const UFO_TIME := 8.0  # the beam lasts this long at most, then it gets bored
+const UFO_HP := 3
+const UFO_BONUS := 25
+const UFO_HIT_R := 75.0  # a deflected shot this close to its middle hits it
+const UFO_UP := 440.0  # it hovers this far above the (grounded) shield centre
+const UFO_SHOT_EVERY := 1.1  # during the beam only missiles, rockets and Tesla bolts come, this often
+const UFO_KINDS := ["missile", "rocket", "tesla"]
+const UFO_FALL_G := 1500.0  # dropped, he falls this fast (px/s^2)...
+const UFO_CRASH_G := 500.0  # ...and a shot-down UFO falls like this, spinning
+const AWRY_SPEED_CAP := 700.0  # px/s: however fast it came, an awry deflect is slow enough to blow up on screen...
+const AWRY_EDGE_FUSE := 0.7  # ...and its fuse is at most this share of its time to the nearest screen edge
+const SPARKS_MAX := 80  # effects caps (the oldest go first)
+const BOOMS_MAX := 16

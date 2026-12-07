@@ -338,3 +338,60 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   whenever the cross goes away (pointer over a button, paused, run over, mouse left the canvas) the game forgets the
   mouse, so the cross only returns with the next mouse move that reaches the game, which also says where it is (no
   stale cross after RESUME or CONTINUE). The cross is wiped at once on pause. Web-only: Android and touch unchanged.
+
+### D-133 Shield look: gold frame, see-through energy field, falcon badge
+- status: active
+- decided_by: Dai (2026-12-07, "make the shield look a bit better")
+- implements: G-ART, G-POWERUP
+- depends_on: D-126 (the golden shield redraws it wider and amber)
+- references: D-103 (Contra palette, chunky shapes drawn in code)
+- why: the plain blue arc read as a line, not a shield. Now (game/shield.gd, drawn once): gold outer and inner rims
+  with chunky tip caps, a see-through blue field band (SHIELD_RADIUS -26..+6) with a faint hex pattern, a bright face
+  line, and a red diamond "falcon" badge on the face; the tether stays. Moving parts are child nodes drawn once and
+  only moved: a bright shimmer sweeping tip to tip (it jumps to where a block lands) and a pulsing Tesla-blue orb at
+  each tip. A block flashes it white and swells it 1.08 -> 1 over 0.12 s (cosmetic: collision is SHIELD_RADIUS maths).
+  Gold mode: amber field and hexes, white-gold frame; the orbs move to the wider tips. The smoke test checks the
+  shield itself is not redrawn during play (shield-draws-once).
+
+### D-134 Deflects go awry and blow up in mid-air
+- status: active
+- decided_by: Dai (2026-12-07, "when the rockets bounce off ... it goes awry")
+- implements: G-THREATS
+- depends_on: D-125 (in a boss fight deflects still home in on the boss)
+- why: a blocked missile, rocket or homing missile no longer flies back as a neat mirror: it's knocked 15-60 deg off
+  the bounce either way (never flatter than 0.35 outward: it always heads away and never comes back into the ring),
+  flies off 1.15-1.6x as fast (at most 700 px/s), tumbles, wobbles, droops a little (200 px/s^2), trails smoke (a capped list, 40
+  puffs) and blows up in mid-air 0.5-1.2 s after the block (at most 0.7x its time to the screen edge, and at the
+  edge as a backstop: it always blows up on screen) with sparks, a white flash and a low boom. A grenade keeps its own fuse but
+  blows up the same way. In a boss fight (and a UFO's beam, D-136) they still home in on the enemy: smoke, no tumble,
+  blowing up where they hit. Numbers in tuning.gd (AWRY_*, SMOKE_*).
+
+### D-135 Chain reactions
+- status: active
+- decided_by: Dai (2026-12-07, "when the rockets bounce off ... it goes awry")
+- implements: G-THREATS
+- depends_on: D-134
+- references: D-128 (spacing: unchanged; the bot's unavoidable-hit rate is the check), D-122 (animals never hurt)
+- why: a mid-air blast sets off incoming threats within CHAIN_RADIUS (90 px), each 0.06 + 0.05 x n s later (so chains
+  propagate), +2 each with "CHAIN xN" in gold where it went. Not a block: Blocked and the streak don't change, and it
+  isn't remembered as a landing. Chainable: missile, rocket, homing, grenade, bullet, Tesla, shuriken, arrow,
+  coconut, paper plane. Never: emitters, animals, crates and power-ups, debris, clouds, swarm controllers. Off in
+  boss fights (the fight's length is set by its shots).
+
+### D-136 UFO event: a tractor beam lifts the hero
+- status: active
+- decided_by: Dai (2026-12-07, "a space ship with a tractor beam that lifts our hero and drop back down ... be more
+  creative")
+- implements: G-UFO (game/ufo.gd), G-PROGRESS
+- depends_on: D-125 (deflects home in on it like the boss), D-128 (its shots use the same spacing), D-131 (aim is
+  relative to the shield centre, which moves up with him)
+- why: a mid-wave surprise on waves 8, 13, 18, 23... (UFO_FIRST 8, UFO_EVERY 5: never a boss wave), after the wave's
+  solo intro, at least 6 s in, once the sky is clear; one at a time, never wave 1 or a boss fight; the wave's clock
+  waits meanwhile. A grey saucer with a Tesla dome, a little green alien and chasing rim lights glides in (1.5 s),
+  shines its beam (a cone with rising bands and bits of grass) and lifts him 160 px over 1.2 s, legs kicking. During
+  the beam only missiles, rockets and Tesla bolts come (the first 0.6 s in, then every ~1.1 s, spaced), re-aimed at
+  where he is as he moves; a still finger keeps the shield pointing at it from where he is now (D-131: no jump);
+  deflects home in on the UFO: 3 hits and it crashes in smoke and flames, +25, "UFO DOWN!". Not beaten in 8 s it gets
+  bored and flies off with a "BYE!": no penalty. Either way he falls, lands with dust, a squash and a small shake. Taught by the
+  "UFO!" / "HIT THE UFO!" banner (drawn higher while the UFO is up) and "HIT! 2 MORE" pops. Game over while lifted:
+  the UFO leaves and he drops; CONTINUE: he's back on the ground.

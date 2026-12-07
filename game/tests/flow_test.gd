@@ -239,6 +239,7 @@ func _ready() -> void:
 	await round_a(g)
 	await round_b(g)
 	await fairness(g)
+	await visuals_ufo(g)
 	# The rest of the run (pause, game over, continue) is the template flow: keep the sky quiet for it
 	g.auto_spawn = false
 	g.clear_threats()
@@ -1444,6 +1445,341 @@ func fairness(g: Node) -> void:
 	g.wave = wave_was
 	g.clear_threats()
 	g.hp = 3
+
+
+## D-133..D-136: the shield's new look (drawn once), deflects going awry and blowing up in mid-air, chain reactions,
+## and the UFO event.
+func visuals_ufo(g: Node) -> void:
+	var c: Vector2 = g.shield_center()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
+	g.power.clear()
+	g.aim_at(c + Vector2(0, -300))
+	# The shield is drawn once: a second of play (a missile coming in and blocked, the shimmer and orbs moving) never
+	# redraws it
+	var draws0: int = g.shield.draws
+	g.spawn("missile", deg_to_rad(-80.0), 330.0)
+	await wait(0.45)
+	await shot("6u_shield")
+	await wait(0.55)
+	var once: bool = g.shield.draws == draws0
+	print("PASS shield-draws-once" if once else "FAIL shield-draws-once",
+		"  drawn %d times in 1 s of play (want 0)" % [g.shield.draws - draws0])
+	g.clear_threats()
+	g.power.activate("gold")
+	g.aim_at(c + Vector2(-200, -260))
+	await wait(0.3)
+	await shot("6u_shield_gold")
+	g.power.clear()
+	g.aim_at(c + Vector2(0, -300))
+	g.clear_threats()
+	await wait(0.2)
+	# Deflects go awry (D-134): six blocks from straight overhead, shield straight up. Each leaves at least 10 deg off
+	# a neat mirror bounce, heading away from him, never comes back into the ring, and blows up 0.5-1.2 s after the
+	# block, in mid-air; no HP lost
+	var awry_ok := true
+	var offs := []
+	var fuses := []
+	var shot_awry := false
+	for i in 6:
+		g.clear_threats()
+		var m: Dictionary = g.spawn("missile", -PI / 2.0, 420.0)
+		var waited := 0.0
+		while m["state"] == "in" and g.threats.has(m) and waited < 5.0:
+			await get_tree().process_frame
+			waited += get_process_delta_time()
+		var deflected: bool = m["state"] == "out" and m.has("awry_ang")
+		var off := rad_to_deg(absf(angle_difference(float(m.get("mirror", 0.0)), float(m.get("awry_ang", 0.0)))))
+		var outward: bool = deflected and Vector2.from_angle(float(m["awry_ang"])).dot(((m["pos"] as Vector2) - c).normalized()) > 0.3
+		var min_d := INF
+		waited = 0.0
+		while g.threats.has(m) and waited < 3.0:
+			min_d = minf(min_d, (m["pos"] as Vector2).distance_to(c))
+			if not shot_awry and i == 2 and float(m["age"]) - float(m["block_t"]) > 0.35:
+				await shot("6w_awry")
+				shot_awry = true
+			await get_tree().process_frame
+			waited += get_process_delta_time()
+		var fuse := float(m.get("boom_t", -9.0)) - float(m.get("block_t", 0.0))
+		offs.append(roundi(off))
+		fuses.append(snappedf(fuse, 0.01))
+		awry_ok = awry_ok and deflected and off >= 10.0 and outward and min_d > T.SHIELD_RADIUS \
+			and fuse >= T.AWRY_FUSE_MIN - 0.02 and fuse <= T.AWRY_FUSE_MAX + 0.05 and m.has("boom_t") and g.hp == 3
+	print("PASS deflect-awry" if awry_ok else "FAIL deflect-awry",
+		"  off a mirror bounce by %s deg, blew up %s s after the block, hp %d" % [str(offs), str(fuses), g.hp])
+	# ...and rockets at late-game top speed, blocked all round the band, still blow up on screen (never vanish off it)
+	var view: Rect2 = g.get_viewport().get_visible_rect()
+	var wave_keep: int = g.wave
+	g.wave = 35
+	var rockets_ok := true
+	var where := []
+	for deg: float in [-90.0, -30.0, -150.0, -20.0, -160.0, -60.0]:
+		g.clear_threats()
+		var r: Dictionary = g.spawn("rocket", deg_to_rad(deg), 460.0)
+		r["speed"] = r["max"]
+		var waited := 0.0
+		while r["state"] == "in" and g.threats.has(r) and waited < 3.0:
+			g.aim_at(r["pos"])
+			await get_tree().process_frame
+			waited += get_process_delta_time()
+		var min_d := INF
+		waited = 0.0
+		while r["state"] == "out" and g.threats.has(r) and waited < 3.0:
+			min_d = minf(min_d, (r["pos"] as Vector2).distance_to(c))
+			await get_tree().process_frame
+			waited += get_process_delta_time()
+		var at: Vector2 = r.get("boom_at", Vector2.INF)
+		where.append("%d:%s" % [int(deg), "boom" if view.has_point(at) else "LOST"])
+		rockets_ok = rockets_ok and r.has("fuse") and view.has_point(at) and min_d > T.SHIELD_RADIUS and g.hp == 3
+	g.wave = wave_keep
+	print("PASS deflect-awry-rockets" if rockets_ok else "FAIL deflect-awry-rockets",
+		"  rockets at %.0f px/s blocked from %s: every one blew up on screen, never back in the ring, hp %d"
+		% [T.ROCKET_MAX * g._speed_mult(), " ".join(where), g.hp])
+	# Chain reaction (D-135): a blast beside an incoming missile sets it off a moment later: gone, +2, "CHAIN x2",
+	# not a block, no HP lost
+	g.clear_threats()
+	g.aim_at(c + Vector2(-300, 0))  # away from it
+	var b: Dictionary = g.spawn("missile", deg_to_rad(-60.0), 520.0)
+	await wait(0.1)
+	var s0: int = g.score
+	var bl0: int = g.blocked
+	g.detonate_at((b["pos"] as Vector2) + Vector2(40, 0))
+	await wait(0.3)
+	var popped := false
+	for p: Dictionary in g._pops:
+		popped = popped or p["text"] == "CHAIN x2"
+	var chain_ok: bool = not g.threats.has(b) and g.score - s0 == T.CHAIN_POINTS and popped and g.blocked == bl0 \
+		and g.hp == 3
+	print("PASS chain-reaction" if chain_ok else "FAIL chain-reaction",
+		"  missile gone %s, score +%d, \"CHAIN x2\" %s, blocks +%d" % [not g.threats.has(b), g.score - s0, popped, g.blocked - bl0])
+	# ...but never in a boss fight
+	g.clear_threats()
+	var wave_was: int = g.wave
+	g.fights = 0
+	g.start_boss()
+	await wait(0.2)
+	var b2: Dictionary = g.spawn("missile", deg_to_rad(-60.0), 520.0)
+	await wait(0.05)
+	g.detonate_at((b2["pos"] as Vector2) + Vector2(40, 0))
+	await wait(0.3)
+	var off_ok: bool = g.threats.has(b2) and not b2.has("chain_fuse")
+	print("PASS chain-off-in-boss" if off_ok else "FAIL chain-off-in-boss", "  missile still coming %s" % off_ok)
+	g.clear_threats()
+	var waited2 := 0.0
+	while g.boss.act != "fight" and waited2 < 4.0:
+		await get_tree().process_frame
+		waited2 += get_process_delta_time()
+	g.boss.time_left = 0.05
+	while g.boss.active and waited2 < 10.0:
+		g.clear_threats()
+		g.hp = 3
+		await get_tree().process_frame
+		waited2 += get_process_delta_time()
+	g.clear_threats()
+	g.wave = wave_was
+	g._banner = {}
+	await wait(0.2)
+
+	# ---- the UFO (D-136). Which waves: 8, 13, 18, 23..., never before 8, never a boss wave
+	var which := []
+	var never_boss := true
+	for w in range(1, 41):
+		if g.ufo_wave(w):
+			which.append(w)
+			never_boss = never_boss and w % T.BOSS_EVERY != 0
+	# ...and in a real wave 8 (waves on, a scripted player blocking), it comes after the wave's solo intro, at least
+	# UFO_AFTER in, with the sky clear
+	g.hp = 3
+	g.wave = 7
+	g.auto_spawn = true
+	g._next_wave()
+	var waited := 0.0
+	var at_time := -1.0
+	var intro_done := false
+	var clear := false
+	while waited < 30.0:
+		var near := nearest_in(g)
+		if not near.is_empty():
+			g.aim_at(near["pos"] if near["kind"] != "arrows" else near["emitter"])
+		g.hp = 3
+		if g.ufo.active:
+			at_time = g._wave_time
+			intro_done = g._intro == "" and not g._intro_alone
+			clear = g._alive_in() == 0
+			break
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var appears_ok: bool = which.slice(0, 4) == [8, 13, 18, 23] and never_boss and g.wave == 8 and at_time >= T.UFO_AFTER \
+		and intro_done and clear and g._banner.get("text", "") == "UFO!"
+	print("PASS ufo-appears" if appears_ok else "FAIL ufo-appears",
+		"  waves %s, never a boss wave %s; in wave %d at %.1f s, after the intro %s, sky clear %s, banner %s"
+		% [str(which), never_boss, g.wave, at_time, intro_done, clear, g._banner.get("text", "")])
+	# The beam's first shot comes within about a second of it taking hold (it lasts UFO_TIME: plenty of chances)
+	var hold_wait := 0.0
+	while not g.ufo.holding() and hold_wait < 4.0:
+		g.clear_threats()
+		await get_tree().process_frame
+		hold_wait += get_process_delta_time()
+	g.clear_threats()
+	var first := 0.0
+	while g.threats.is_empty() and first < 3.0:
+		await get_tree().process_frame
+		first += minf(get_process_delta_time(), 1.0 / 30.0)
+	var first_kind: String = g.threats[0]["kind"] if not g.threats.is_empty() else "none"
+	print("PASS ufo-first-shot" if first <= 1.0 and first_kind in T.UFO_KINDS else "FAIL ufo-first-shot",
+		"  first beam shot (%s) %.2f s after the beam took hold (want <= 1)" % [first_kind, first])
+	# Lifted: he goes up UFO_LIFT, and a missile sent in now (at where he is) is blocked with the shield aimed from
+	# where he is now. Only our own shots from here
+	g.auto_spawn = false
+	g.clear_threats()
+	waited = 0.0
+	while g.lift < T.UFO_LIFT - 0.5 and waited < 5.0:
+		g.clear_threats()
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var up: float = c.y - (g.shield_center() as Vector2).y
+	var b3: int = g.blocked
+	var hp3: int = g.hp
+	var m3: Dictionary = g.spawn("missile", deg_to_rad(-40.0), 420.0)
+	await wait(0.6)
+	await shot("6v_ufo_beam")
+	waited = 0.0
+	while m3["state"] == "in" and g.threats.has(m3) and waited < 4.0:
+		g.aim_at(m3["pos"])
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var lift_ok: bool = absf(up - T.UFO_LIFT) < 1.0 and g.blocked == b3 + 1 and g.hp == hp3 and g.ufo.holding()
+	print("PASS ufo-lifts-and-blocks" if lift_ok else "FAIL ufo-lifts-and-blocks",
+		"  shield centre %.0f px higher (want %.0f), missile blocked %s, hp %d, still in the beam %s"
+		% [up, T.UFO_LIFT, g.blocked == b3 + 1, g.hp, g.ufo.holding()])
+	# Shot down: three deflects home in on it; +UFO_BONUS, "UFO DOWN!", he drops and lands
+	var s4: int = g.score
+	var blocks4: int = g.blocked
+	var shot_crash := false
+	waited = 0.0
+	var landed0: int = g.soldier.landed
+	var banner := ""
+	var shots := 0
+	while g.ufo.holding() and waited < 12.0:
+		var live := nearest_in(g)
+		if live.is_empty():
+			g.spawn("missile", deg_to_rad(-60.0 if shots % 2 == 0 else -120.0), 380.0)
+			shots += 1
+		else:
+			g.aim_at(live["pos"])
+		g.hp = 3
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	banner = g._banner.get("text", "")
+	var bonus_paid: int = g.score - s4 - (g.blocked - blocks4)  # what the blocks don't explain
+	waited = 0.0
+	while (g.lift > 0.0 or g.ufo.active) and waited < 6.0:
+		if not shot_crash and g.ufo.act == "crash" and g.ufo.act_t > 0.3:
+			await shot("6v_ufo_crash")
+			shot_crash = true
+		g.clear_threats()
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var down_ok: bool = g.ufo_bonus == T.UFO_BONUS and bonus_paid >= T.UFO_BONUS and banner == "UFO DOWN!" \
+		and g.lift == 0.0 and g.soldier.landed == landed0 + 1 and not g.ufo.active and shot_crash
+	print("PASS ufo-shot-down" if down_ok else "FAIL ufo-shot-down",
+		"  %d shots, bonus %d (score +%d beyond the blocks), banner %s, back on the ground %s, landed %s"
+		% [shots, g.ufo_bonus, bonus_paid, banner, g.lift == 0.0, g.soldier.landed == landed0 + 1])
+	# Not shot down: after UFO_TIME it gets bored and flies off: no points, no penalty, he's back on the ground
+	g.clear_threats()
+	await wait(0.4)
+	var s5: int = g.score
+	var hp5: int = g.hp
+	g.start_ufo()
+	waited = 0.0
+	var beam_at := -1.0
+	var gone_at := -1.0
+	while waited < 16.0:
+		g.clear_threats()
+		if beam_at < 0.0 and g.ufo.holding():
+			beam_at = waited
+		if beam_at >= 0.0 and gone_at < 0.0 and not g.ufo.holding():
+			gone_at = waited
+		if gone_at >= 0.0 and not g.ufo.active and g.lift == 0.0:
+			break
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var beam_len := gone_at - beam_at
+	var bored_ok: bool = absf(beam_len - T.UFO_TIME) < 0.4 and g.score == s5 and g.hp == hp5 and g.lift == 0.0 \
+		and not g.ufo.active
+	print("PASS ufo-bored" if bored_ok else "FAIL ufo-bored",
+		"  beam on %.1f s (want %.0f), score +%d, hp %d -> %d, grounded %s, gone %s"
+		% [beam_len, T.UFO_TIME, g.score - s5, hp5, g.hp, g.lift == 0.0, not g.ufo.active])
+	# A still finger (or resting mouse) while he rises: the shield keeps pointing at it from where he is now, turning
+	# smoothly as he goes up (no jump when it next moves), and the same as he drops back down (D-131)
+	g.clear_threats()
+	var finger := c + Vector2(-150, -100)
+	hover(finger)
+	await get_tree().process_frame
+	var aim0: float = g.aim_target
+	var worst := 0.0
+	var prev_aim: float = g.aim_target
+	var top_ok := false
+	g.start_ufo()
+	waited = 0.0
+	while waited < 5.0:
+		g.clear_threats()
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+		worst = maxf(worst, absf(g.aim_target - prev_aim))
+		prev_aim = g.aim_target
+		if g.lift >= T.UFO_LIFT - 0.5:
+			top_ok = absf(g.aim_target - g._aim_for(finger)) < 0.0001
+			break
+	var at_top: float = g.aim_target
+	g.ufo.leave()
+	waited = 0.0
+	while (g.lift > 0.0 or g.ufo.active) and waited < 6.0:
+		g.clear_threats()
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+		worst = maxf(worst, absf(g.aim_target - prev_aim))
+		prev_aim = g.aim_target
+	var back_ok: bool = absf(g.aim_target - aim0) < 0.0001
+	var still_ok := top_ok and back_ok and absf(at_top - aim0) > deg_to_rad(10.0) and worst < deg_to_rad(10.0)
+	print("PASS ufo-still-finger" if still_ok else "FAIL ufo-still-finger",
+		"  aim %.0f deg on the ground, %.0f deg lifted (follows the finger %s), back to it %s, biggest step a frame %.1f deg"
+		% [rad_to_deg(aim0), rad_to_deg(at_top), top_ok, back_ok, rad_to_deg(worst)])
+	g.aim_at(c + Vector2(0, -300))
+	# Falling while lifted: CONTINUE puts him back on the ground, the UFO gone
+	g.clear_threats()
+	g.start_ufo()
+	waited = 0.0
+	while g.lift < 100.0 and waited < 5.0:
+		g.clear_threats()
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	var was_up: float = g.lift
+	var continued_was: bool = g.continued
+	g.continued = false
+	g.hp = 1
+	g.take_hit()
+	await wait(1.6)
+	main._on_continue()
+	await wait(0.3)
+	var feet_y: float = g.soldier.body.position.y
+	var ground_y: float = (c.y + T.SHIELD_CENTER_UP)
+	var cont_ok: bool = was_up >= 100.0 and g.running and g.lift == 0.0 and absf(feet_y - ground_y) < 0.5 \
+		and (g.shield_center() as Vector2).distance_to(c) < 0.5 and not g.ufo.holding()
+	print("PASS ufo-continue" if cont_ok else "FAIL ufo-continue",
+		"  lifted %.0f px when he fell; after CONTINUE: running %s, lift %.0f, feet at %.0f (ground %.0f), UFO holding %s"
+		% [was_up, g.running, g.lift, feet_y, ground_y, g.ufo.holding()])
+	g.continued = continued_was
+	waited = 0.0
+	while g.ufo.active and waited < 5.0:
+		await get_tree().process_frame
+		waited += get_process_delta_time()
+	g.auto_spawn = false
+	g.clear_threats()
+	g.hp = 3
+	g.invuln = 0.0
 
 
 ## One frame of a player with no reaction time (like the bot's "perfect"): the finger heads, at 30 rad/s, for where the

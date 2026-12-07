@@ -86,6 +86,23 @@ func _ready() -> void:
 	await shot("6c_threats")
 	print("threats on screen: ", g.threats.size())
 	g.clear_threats()
+	# D-137 gallery: the laser turret charging, then firing (blocked: its beam bounces off), and ball lightning
+	var las0: Dictionary = g.spawn("laser", deg_to_rad(-40.0))
+	g.aim_at(las0["emitter"])
+	while las0["state"] == "in" and float(las0["age"]) < float(las0["tele"]) * 0.6:
+		await get_tree().process_frame
+	await shot("6x_laser_charge")
+	while las0["state"] == "in" and g.threats.has(las0):
+		await get_tree().process_frame
+	await shot("6x_laser_fire")
+	g.clear_threats()
+	g.aim_at(g.shield_center() + Vector2(0, -300))
+	g.spawn("tesla", deg_to_rad(-55.0), 430.0)
+	g.spawn("tesla", deg_to_rad(-100.0), 560.0)
+	g.spawn("tesla", deg_to_rad(-145.0), 480.0)
+	await wait(0.5)
+	await shot("6x_tesla")
+	g.clear_threats()
 
 	# ---- the later threats (D-114) and the supply crate (D-115). Waves and crates off: only our own threats fly.
 	g.auto_spawn = false
@@ -1361,7 +1378,7 @@ func fairness(g: Node) -> void:
 	var wave_was: int = g.wave
 	g.wave = 5
 	# An instant shot never fires just after a block far round the ring: a laser due in 0.3 s at -25 deg and a
-	# missile landing in 0.72 s at -150 deg. The laser holds, its line dashed (dimmed), until the gap after the
+	# missile landing in 0.72 s at -150 deg. The laser holds, its line dimmed (and still), until the gap after the
 	# missile's block has nearly passed (or it moves within reach of it), then plays out its last HOLD_LEAD: a player
 	# with no reaction time (the bot's "perfect": the finger turns at 30 rad/s, the shield's own smoothing) blocks both
 	# Twice: a fresh laser (it may move within reach of the missile instead), then one that has already moved once
@@ -1388,7 +1405,7 @@ func fairness(g: Node) -> void:
 		while (las["state"] == "in" or mis["state"] == "in") and clock < 4.0:
 			instant_player(g, get_process_delta_time())
 			if not shot_held and las.get("holding", false) and float(las.get("held", 0.0)) > 0.25:
-				await shot("6z_laser_held")  # its line dashed and dimmed while it waits (no "fires now" look)
+				await shot("6z_laser_held")  # its line dimmed and still while it waits (no "fires now" look)
 				shot_held = true
 			await get_tree().process_frame
 			clock += minf(get_process_delta_time(), 1.0 / 30.0)

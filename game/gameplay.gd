@@ -3284,7 +3284,7 @@ func _update_laser(t: Dictionary, dt: float) -> bool:
 		if t.has("follow") and boss.active:
 			t["emitter"] = boss.position + (t["follow"] as Vector2)  # a boss's eye laser moves with the boss
 		if _hold_fire(t, dt) or t["age"] < t["tele"]:
-			return false  # (spacing, D-128: held, its line dashed and dimmed, until it may fire)
+			return false  # (spacing, D-128: held, its sight line dimmed and still, until it may fire)
 		# Fire (D-106): it resolves instantly against where the shield faces right now
 		var emitter: Vector2 = t["emitter"]
 		var to_emitter := (emitter - _center).normalized()
@@ -3569,57 +3569,149 @@ func _draw_rocket(t: Dictionary) -> void:
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
+var _arc_pts := PackedVector2Array([Vector2.ZERO, Vector2.ZERO, Vector2.ZERO, Vector2.ZERO])  # a Tesla arc's
+	# points, reused for every arc every frame (no allocation)
+
+
+## A cheap repeatable "random" 0..1 from a number: the crackle and sparks change with time but use no rng draws.
+func _hash01(x: float) -> float:
+	return fposmod(sin(x * 12.9898) * 43758.5453, 1.0)
+
+
 func _draw_tesla(t: Dictionary) -> void:
+	# A ball of lightning (D-137): a cyan glow, a chunky outlined orb with a white-hot core (that's where it collides),
+	# a few short arcs crackling out of it that flick to new directions ~15 times a second, and a trail of fading
+	# sparks behind. Deflected, it fizzles: dimmer and flickering as it flies off.
 	var p: Vector2 = t["pos"]
 	var v: Vector2 = t["vel"]
-	var along := v.normalized()
-	var side := along.orthogonal()
+	var back := -v.normalized() if v.length() > 1.0 else Vector2.DOWN
 	var col := Config.color("tesla")
-	fx.draw_circle(p, 22.0, Color(col, 0.22))
+	var out: bool = t["state"] != "in"
+	var a := 1.0 if not out else 0.45 + 0.4 * _hash01(floorf(_clock * 20.0) + float(t["phase"]))
+	var age: float = t["age"]
+	for i in 5:  # the trail: sparks falling behind, smaller and fainter
+		var q := p + back * (18.0 + 11.0 * i) + back.orthogonal() * (8.0 * (_hash01(floorf(age * 15.0) + i) - 0.5))
+		var s := 11.0 - 1.8 * i
+		fx.draw_rect(Rect2(q - Vector2(s, s) * 0.5, Vector2(s, s)), Color(col, (0.7 - 0.13 * i) * a))
+	fx.draw_circle(p, 38.0, Color(col, 0.14 * a))
+	fx.draw_circle(p, 27.0, Color(col, 0.24 * a))
+	# Crackling arcs: 3 segments each, jagged by the bolt's own kinks (jag) and the moment
 	var jag: PackedFloat32Array = t["jag"]
-	var pts := PackedVector2Array()
-	for i in 6:  # 6 points = 5 jagged segments across the bolt
-		pts.append(p + along * lerpf(-26.0, 26.0, i / 5.0) + side * jag[i])
-	fx.draw_polyline(pts, Color(col, 0.5), 9.0)
-	fx.draw_polyline(pts, col, 4.0)
-	fx.draw_rect(Rect2(p - Vector2(6, 6), Vector2(12, 12)), Color.WHITE)
+	var frame := floorf(age * 15.0)
+	var sd0 := float(t["phase"]) * 3.7 + frame * 1.913
+	for i in 4:
+		var ang := TAU * i / 4.0 + 1.6 * _hash01(sd0 + i)
+		var dir := Vector2.from_angle(ang)
+		var side := dir.orthogonal()
+		var ln := 14.0 + 14.0 * _hash01(sd0 + i * 7.1 + 0.5)
+		_arc_pts[0] = p + dir * 12.0
+		_arc_pts[1] = p + dir * (12.0 + ln * 0.35) + side * jag[i] * 0.6
+		_arc_pts[2] = p + dir * (12.0 + ln * 0.7) - side * jag[i + 1] * 0.6
+		_arc_pts[3] = p + dir * (12.0 + ln)
+		fx.draw_polyline(_arc_pts, Color(0, 0, 0, 0.5 * a), 8.0)  # a dark edge so it reads against the sky
+		fx.draw_polyline(_arc_pts, Color(col, a), 5.0)
+		fx.draw_polyline(_arc_pts, Color(1, 1, 1, a), 2.0)
+	# The orb: black outline, cyan ball, white-hot core
+	fx.draw_circle(p, 15.0, Color(0, 0, 0, 0.85 * a))  # (the orb is its 12 px hit radius, plus the outline)
+	fx.draw_circle(p, 12.0, Color(col, a))
+	fx.draw_rect(Rect2(p + Vector2(-8, -9), Vector2(4, 4)), Color(1, 1, 1, 0.8 * a))  # a chunky glint
+	fx.draw_rect(Rect2(p - Vector2(4, 4), Vector2(8, 8)), Color(1, 1, 1, a))
+
+
+const TURRET_SCALE := 1.35  # the laser turret is drawn this big (D-137)...
+const TURRET_MUZZLE := 41.0 * TURRET_SCALE  # ...its lens this far from the emitter point, toward him
 
 
 func _draw_laser(t: Dictionary) -> void:
+	# A laser turret pod on the edge (D-137): dark metal body, a barrel trained on him, a big magenta lens. Charging,
+	# the lens swells and brightens and energy specks are sucked into it, while a thin sight line with bright dots
+	# running along it shows exactly where the beam will go. Held for spacing (D-128) the line dims, no dots, no pulse;
+	# in the true last 0.2 s it turns solid and bright: "fires now". Firing: a thick wobbling beam, a muzzle flare, a
+	# splash where it lands (and the reflected beam when blocked), and the turret kicks back.
 	var em: Vector2 = t["emitter"]
 	var col := Config.color("laser")
+	var dir := (_center - em).normalized()
+	var turret := not t.has("follow")  # a boss's eye: the boss is its body
+	var kick := 0.0
+	if t["state"] != "in":
+		kick = 6.0 * clampf(1.0 - float(t["beam_age"]) / 0.1, 0.0, 1.0)
+	var muzzle := em + dir * ((TURRET_MUZZLE - kick) if turret else 0.0)
+	var age: float = t["age"]
 	if t["state"] == "in":
-		# The telegraph: a pulsing dashed line showing exactly where the beam will go, and a charging emitter. Held
-		# for spacing (D-128) the line dims and stops pulsing; it only turns solid in its true last 0.2 s
-		if t.get("holding", false):
-			fx.draw_dashed_line(em, _center, Color(col, 0.3), 4.0, 14.0)
-		elif float(t["tele"]) - float(t["age"]) <= 0.2:
-			fx.draw_line(em, _center, col, 6.0)  # about to fire: solid, full strength
+		var g := _glint(t)
+		var holding: bool = t.get("holding", false)
+		if holding:
+			fx.draw_line(muzzle, _center, Color(col, 0.4), 4.0)  # still where it aims, so a child can see it
+		elif float(t["tele"]) - age <= 0.2:
+			fx.draw_line(muzzle, _center, col, 8.0)  # about to fire: solid, full strength, white-hot core
+			fx.draw_line(muzzle, _center, Color.WHITE, 3.0)
 		else:
-			var a := 0.55 + 0.45 * (0.5 + 0.5 * sin(TAU * 10.0 * float(t["age"])))
-			fx.draw_dashed_line(em, _center, Color(col, a), 5.0, 14.0)
-		fx.draw_circle(em, 6.0 + 14.0 * _glint(t), Color(col, 0.25))
+			var a := 0.55 + 0.45 * (0.5 + 0.5 * sin(TAU * 10.0 * age))
+			fx.draw_line(muzzle, _center, Color(col, a), 4.0)
+			var span := muzzle.distance_to(_center) - T.SHIELD_RADIUS * 0.5
+			for i in 4:  # bright dots running down the sight line toward him
+				var u := fposmod(age * 1.4 + i / 4.0, 1.0)
+				var q := muzzle + dir * span * u
+				fx.draw_rect(Rect2(q - Vector2(8, 8), Vector2(16, 16)), Color(0, 0, 0, 0.6 * a))
+				fx.draw_rect(Rect2(q - Vector2(6, 6), Vector2(12, 12)), Color(col, a))
+				fx.draw_rect(Rect2(q - Vector2(3, 3), Vector2(6, 6)), Color(1, 1, 1, a))
+		if not holding:
+			for i in 5:  # energy specks spiralling into the lens
+				var s := fposmod(age * 1.8 + i / 5.0, 1.0)
+				var q := muzzle + Vector2.from_angle(TAU * i / 5.0 + age * 3.0) * 48.0 * (1.0 - s)
+				fx.draw_rect(Rect2(q - Vector2(4, 4), Vector2(8, 8)), Color(col.lightened(0.3), 0.3 + 0.7 * s))
+		fx.draw_circle(muzzle, 10.0 + 18.0 * g, Color(col, 0.15 + 0.2 * g))
 	else:
 		var k := 1.0 - float(t["beam_age"]) / T.LASER_BEAM_TIME
 		var hit: Vector2 = t["hit_at"]
-		_beam(em, hit, Color(col, k))
+		var w := 1.0 + 0.15 * sin(float(t["beam_age"]) * 90.0)
+		_beam(muzzle, hit, Color(col, k), w)
 		if t["blocked"]:
 			var b: Vector2 = t["bounce"]
-			_beam(hit, hit + b * 1600.0, Color(col, k))
-	if t.has("follow"):
-		return  # a boss's eye: the boss is its body, so no diamond
-	# The emitter: a chunky diamond
-	var d := 12.0
-	var diamond := PackedVector2Array([em + Vector2(0, -d), em + Vector2(d, 0), em + Vector2(0, d), em + Vector2(-d, 0)])
-	fx.draw_colored_polygon(diamond, Color(0, 0, 0, 0.85))
-	diamond = PackedVector2Array([em + Vector2(0, -d + 3), em + Vector2(d - 3, 0), em + Vector2(0, d - 3), em + Vector2(-d + 3, 0)])
-	fx.draw_colored_polygon(diamond, col)
-	fx.draw_rect(Rect2(em - Vector2(2, 2), Vector2(4, 4)), Color.WHITE)
+			_beam(hit, hit + b * 1600.0, Color(col, k), w)
+			fx.draw_circle(hit, 26.0 * k + 6.0, Color(1, 1, 1, 0.8 * k))  # the shield flashing white where it struck
+		# Where it lands: a bright splash and a few sparks
+		fx.draw_circle(hit, 18.0 * k + 4.0, Color(col, 0.6 * k))
+		fx.draw_circle(hit, 9.0 * k + 2.0, Color(1, 1, 1, k))
+		for i in 5:
+			var sd := Vector2.from_angle(TAU * i / 5.0 + float(t["phase"]))
+			var r0 := 14.0 + 30.0 * (1.0 - k)
+			fx.draw_line(hit + sd * r0, hit + sd * (r0 + 12.0), Color(col.lightened(0.4), k), 4.0)
+		# The muzzle flare
+		fx.draw_circle(muzzle, 22.0 * k + 6.0, Color(col, 0.5 * k))
+		fx.draw_circle(muzzle, 12.0 * k + 4.0, Color(1, 1, 1, k))
+	if not turret:
+		return
+	# The turret, in its own transform: facing him, kicked back when it fires
+	# (scaled up and drawn forward of the emitter point, which sits just inside the screen edge, so all of it shows)
+	fx.draw_set_transform(em - dir * kick, dir.angle(), Vector2(TURRET_SCALE, TURRET_SCALE))
+	var dark := Color(0, 0, 0, 0.85)
+	var metal := Config.color("missile")
+	fx.draw_rect(Rect2(-13, -19, 34, 38), dark)  # body outline
+	fx.draw_rect(Rect2(15, -10, 26, 20), dark)  # barrel outline
+	fx.draw_rect(Rect2(-10, -16, 28, 32), metal.darkened(0.5))
+	fx.draw_rect(Rect2(-10, -16, 28, 6), metal.darkened(0.1))  # lit top edge
+	fx.draw_rect(Rect2(-10, 10, 28, 6), metal.darkened(0.7))  # shaded bottom
+	fx.draw_rect(Rect2(-4, -4, 8, 8), Config.color("bad"))  # a red status light
+	fx.draw_rect(Rect2(18, -7, 20, 14), metal.darkened(0.25))  # the barrel
+	fx.draw_rect(Rect2(22, -7, 3, 14), metal.darkened(0.6))  # its rings
+	fx.draw_rect(Rect2(29, -7, 3, 14), metal.darkened(0.6))
+	var g2 := _glint(t) if t["state"] == "in" else 1.0
+	var lens := 7.0 + 4.0 * g2
+	var lc := Vector2(TURRET_MUZZLE / TURRET_SCALE, 0)
+	var firing_now: bool = t["state"] == "in" and not t.get("holding", false) and float(t["tele"]) - age <= 0.2
+	fx.draw_circle(lc, lens + 3.0, dark)
+	# (the lens flashes white in the last 0.2 s: "fires now")
+	fx.draw_circle(lc, lens, Color.WHITE if firing_now and int(age * 20.0) % 2 == 0
+		else col.lerp(Color.WHITE, 0.15 + 0.5 * g2 * g2))
+	fx.draw_rect(Rect2(lc + Vector2(-4, -4), Vector2(4, 4)), Color(1, 1, 1, 0.9))  # its shine
+	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _beam(a: Vector2, b: Vector2, col: Color) -> void:
-	fx.draw_line(a, b, col, 10.0)
-	fx.draw_line(a, b, Color(1, 1, 1, col.a), 4.0)
+func _beam(a: Vector2, b: Vector2, col: Color, w: float = 1.0) -> void:
+	fx.draw_line(a, b, Color(col, 0.35 * col.a), 22.0 * w)
+	fx.draw_line(a, b, col, 12.0 * w)
+	fx.draw_line(a, b, Color(1, 1, 1, col.a), 5.0 * w)
 
 
 func _draw_grenade(t: Dictionary) -> void:

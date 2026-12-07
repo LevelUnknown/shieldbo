@@ -100,6 +100,8 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
 - depends_on: D-102
 - why: a beam has no travel time, so it is blocked if the shield faces the emitter when it fires (within the
   arc + grace), else it hits. The telegraph (5 px line, solid 6 px for the last 0.2 s) is the fair warning.
+- references: D-137 (the telegraph's look is now D-137's: a sight line with travelling dots, 8 px with a white core
+  and a white-flashing lens in the last 0.2 s; the timing here is unchanged)
 
 ### D-107 Onboarding: wave 1 ends after 4 blocks; clock and hint wait for a real drag + block
 - status: active
@@ -395,3 +397,20 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   bored and flies off with a "BYE!": no penalty. Either way he falls, lands with dust, a squash and a small shake. Taught by the
   "UFO!" / "HIT THE UFO!" banner (drawn higher while the UFO is up) and "HIT! 2 MORE" pops. Game over while lifted:
   the UFO leaves and he drops; CONTINUE: he's back on the ground.
+
+### D-137 Laser turret and ball lightning: the laser and the Tesla bolt look the part
+- status: active
+- decided_by: Dai (2026-12-07, "let's fix the laser and the tesla coil. They look stupid.")
+- implements: G-THREATS, G-ART
+- references: D-102 (the first four threats), D-106 (the laser's telegraph and instant fire), D-103 (Contra palette,
+  chunky shapes drawn in code)
+- why: the laser was a tiny diamond at the edge and a thin dashed line; the Tesla bolt a small white square in a faint
+  circle. Visual only (timing, telegraphs, collision, spacing and _predict unchanged). Laser: an outlined dark-metal
+  turret pod (drawn 1.35x, forward of its edge point so it all shows) with a barrel trained on him and a big magenta
+  lens; charging, the lens swells and brightens and energy specks are sucked in; the telegraph is a thin solid sight
+  line (4 px) with bright dots running down it (held for spacing: 4 px at 0.4 alpha, no dots, no pulse; the last
+  0.2 s: 8 px with a white core and the lens flashing white). Firing: a thick wobbling beam (glow, body, white core), a muzzle flare, a splash and sparks where it
+  lands (a white flash on the shield when blocked, with the reflected beam), and the turret kicks back. A boss's eye
+  laser keeps no body. Tesla: a ball of lightning: a two-ring cyan glow, an outlined cyan orb (its 12 px hit radius)
+  with a white-hot core, four short jagged arcs that flick to new directions ~15 times a second (from its age and its
+  own kinks: no random draws) and a trail of fading sparks; deflected, it fizzles (dim, flickering).

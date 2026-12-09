@@ -488,7 +488,8 @@ const CHAIN_RADIUS := 90.0
 const CHAIN_FUSE := 0.06  # the n-th link in a chain goes off CHAIN_FUSE + CHAIN_STEP x n after the one before
 const CHAIN_STEP := 0.05
 const CHAIN_POINTS := 2  # each one set off (not a block: the streak and Blocked don't change)
-const CHAINABLE := ["missile", "rocket", "homing", "grenade", "bullet", "tesla", "shuriken", "arrow", "coconut", "plane"]
+const CHAINABLE := {"missile": true, "rocket": true, "homing": true, "grenade": true, "bullet": true, "tesla": true,
+	"shuriken": true, "arrow": true, "coconut": true, "plane": true}  # a set: `kind in CHAINABLE` is a hash lookup (D-141)
 
 # ---------------------------------------------------------------- the UFO (D-136): game/ufo.gd
 # Mid-wave on waves UFO_FIRST, +UFO_EVERY... (never a boss wave: 8, 13, 18... are never multiples of BOSS_EVERY), once

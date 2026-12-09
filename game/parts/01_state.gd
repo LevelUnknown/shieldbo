@@ -23,14 +23,19 @@ const Boss = preload("res://game/boss.gd")
 const PowerUps = preload("res://game/powerups.gd")
 const Ufo = preload("res://game/ufo.gd")
 const Freeze = preload("res://game/freeze.gd")
-const NEVER_CLEARED := ["laser", "burst", "crate", "arrows", "cannon", "rockfall", "monkey", "swarm", "cloud"]  # take_hit
-	# never sweeps these away: emitters far off at the edges, and a bee swarm's invisible leader
-const CUSTOM := ["arrows", "arrow", "dog", "cat", "cannon", "ball", "snowball", "rockfall", "rock", "chip",
-	"plane", "boomerang", "bowl", "monkey", "coconut", "shell", "balloon", "drop", "swarm", "bee", "cloud", "pie"]  # these
-	# move and collide in their own functions (see _update_threats)
-const DEBRIS := ["chip", "shell", "drop"]  # harmless bits flying off: a rock's chips, coconut halves, balloon droplets
-const SILENT := ["rockfall", "swarm"]  # invisible controllers: nothing to pop at game over
-const ANIMALS := ["dog", "cat", "monkey", "bee"]  # never popped or swept away: they run off or vanish in a puff (D-122)
+# The kind lists are sets (Dictionaries: `kind in CUSTOM` is a hash lookup, not a walk down a list: D-141)
+const NEVER_CLEARED := {"laser": true, "burst": true, "crate": true, "arrows": true, "cannon": true, "rockfall": true,
+	"monkey": true, "swarm": true, "cloud": true}  # take_hit never sweeps these away: emitters far off at the edges, and
+	# a bee swarm's invisible leader
+const CUSTOM := {"arrows": true, "arrow": true, "dog": true, "cat": true, "cannon": true, "ball": true, "snowball": true,
+	"rockfall": true, "rock": true, "chip": true, "plane": true, "boomerang": true, "bowl": true, "monkey": true,
+	"coconut": true, "shell": true, "balloon": true, "drop": true, "swarm": true, "bee": true, "cloud": true,
+	"pie": true}  # these move and collide in their own functions (see _update_threats)
+const DEBRIS := {"chip": true, "shell": true, "drop": true}  # harmless bits flying off: a rock's chips, coconut halves,
+	# balloon droplets
+const SILENT := {"rockfall": true, "swarm": true}  # invisible controllers: nothing to pop at game over
+const ANIMALS := {"dog": true, "cat": true, "monkey": true, "bee": true}  # never popped or swept away: they run off or
+	# vanish in a puff (D-122)
 
 
 # ---------------------------------------------------------------- state (public: the smoke test reads these)

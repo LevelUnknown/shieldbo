@@ -470,3 +470,30 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
 - rejected: splitting into separate helper objects (a spawner, a drawer...) that hold a reference back to gameplay:
   every moved line would need `g.` in front, the hooks and signals would move, and a behaviour change would be hard
   to rule out. Also not done: speed changes, renames, rewrites inside functions (this was a pure reorganisation).
+
+### D-141 A measured, behaviour-identical speed pass, and a smaller web/Android pack
+- status: active
+- decided_by: Dai (2026-12-09, "Can you do code optimization to the code base?")
+- depends_on: D-140 (the split, and its checksum proof)
+- implements: G-CORE, G-TEST
+- references: D-130 (the web build: its download), D-135 (chain reactions: the stress scenario's blasts), D-139 (the
+  freeze recorder: a GAME STALL is a long frame)
+- why: measure first, keep only what measurably helps, change nothing the player can see. game/tests/bench_test.tscn
+  times the gameplay's frame and draws in four fixed scenarios (median of 9 runs, p50 as the yardstick: it's the
+  steady one). Kept: (1) no per-frame allocations: sparks, hit rings and "+1" pops aged in place, the HP pips'
+  polygons built once per layout (_build_pips), the font and the "mobile" check looked up once; (2) Config's colours
+  copied once in _ready into a typed Dictionary the draws read (Config stays the source); (3) the threat-kind lists
+  (CUSTOM, DEBRIS... and T.CHAINABLE) are const Dictionary sets, so `kind in CUSTOM` is a hash lookup. Result
+  (process / fx / overlay, average µs, before -> after): wave 32 mix 148/144/20 -> 140/123/12; crab boss 38/16/25 ->
+  35/14/17; UFO 36/30/22 -> 34/27/13; stress (42 threats) 408/433/22 -> 382/392/13. Overlay -35-40%, fx -10-15%,
+  process -5-8%. Same frames: bot_test --checksum identical on all 16 runs (9,475 lines) and the bench's end score
+  and rng state unchanged; flow test 79/79.
+- dropped (no measurable gain in A/B runs): removing threats by a mark instead of erase() and finding them by
+  identity in _gives_way (the lists are ~40 long: the by-value compares cost next to nothing); hoisting _center and
+  _ground_y() out of _ballistic's loop. Not touched: draw_circle and thick polylines (the draw calls: ~130 a frame in
+  the mix, ~290 in the stress test, under xvfb), screens/background.gd (template), no fps cap.
+- web/Android pack: the export filters leave out the AdMob plugin's demo assets (its music alone was 1.85 MB) and
+  sample scenes, game/tests/*, tests/* and server/* (and server/.gdignore keeps Godot from importing the site's own
+  PNGs); the five AdMob images its mock ad scripts load are kept. index.pck 3.70 MB -> 1.06 MB. Checked: the web
+  build loads and plays in headless Chromium (no page errors); the Android pack exports with the same contents (the
+  APK itself can't be built here).

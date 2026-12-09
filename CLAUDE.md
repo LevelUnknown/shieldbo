@@ -14,6 +14,7 @@ saving, sound, the Android back button, auto-pause and the optional store module
 | Path | What it is | Edit it? |
 |---|---|---|
 | `game/gameplay.tscn` + `game/gameplay.gd` | **The game.** Replace the placeholder "Catch the stars" | **Yes: this is the work** |
+| `game/parts/01_state.gd` … `08_draw_fx.gd` | **The game's code, under `gameplay.gd`** (D-140): a chain, each part `extends` the one below, so it's one object. State + helpers, spawn, spacing, combat, kinds, waves, threat draws, fx/HUD draws. Map in `gameplay.gd`'s header; a part only calls down; prove a move with `tools/split_check.py` + `bot_test ++ --checksum` | Yes |
 | `game/` (anything else) | New scripts, scenes, art and sounds for the game | Yes |
 | `core/config.gd` | Name, colours, fonts, texts, music, modules on/off, ad units | Yes: per game |
 | `assets/sounds/` | `click`, `pause`, `score`, `miss`, `game_over`, `new_best`, `music` | Replace freely (same names) |

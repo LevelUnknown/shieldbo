@@ -449,3 +449,24 @@ One entry per decision. Typed edges only: `supersedes`, `depends_on`, `decided_b
   rate, drawn (not a
   Control: it takes no input). Mouse only (touch and emulated moves are ignored); pause, unpause, focus loss and the
   mouse leaving the window start the watch afresh. It never changes aiming.
+
+### D-140 gameplay.gd is split into a chain of parts in game/parts/ (one object)
+- status: active
+- decided_by: Dai (2026-12-09, "Can you do code optimization to the code base?")
+- implements: G-CORE
+- references: D-108 (the test hooks stay on the same object, unchanged), D-128 (arrival spacing: its own part,
+  03_spacing.gd), T-CONTRACT (score_changed, finished, start(), continue_game() unchanged; gameplay.tscn and the
+  script's path and uid unchanged)
+- why: gameplay.gd had grown to 4,532 lines: hard to find things in and to review. It is now game/gameplay.gd (the
+  top: _ready, layout, the contract, test hooks, input, _process; 315 lines) over eight parts, bottom to top
+  01_state, 02_spawn, 03_spacing, 04_combat, 05_kinds, 06_waves, 07_draw_threats, 08_draw_fx. Each `extends` the one
+  below, so it is still ONE object: no back-references, no `g.` rewrites, the same variables, the same random stream
+  in the same order. Cut and paste only: tools/split_check.py proves every func/var/const/signal block of the old
+  file is in exactly one part, byte for byte. A part only calls down (Godot checks it when it compiles), so new code
+  goes in the lowest part that has what it calls. Proof it behaves the same: bot_test ++ --checksum (a hash of
+  frame, score, HP, wave, blocks, threats and the rng state every 60 frames; the UFO's own looks stream is seeded
+  from the run's seed too) gives identical lines before and after (16 runs, 9,475 lines: average seeds 1-3, good,
+  kid, perfect), the flow test passes 79/79, and the bot's run time is the same (no cost from the longer chain).
+- rejected: splitting into separate helper objects (a spawner, a drawer...) that hold a reference back to gameplay:
+  every moved line would need `g.` in front, the hooks and signals would move, and a behaviour change would be hard
+  to rule out. Also not done: speed changes, renames, rewrites inside functions (this was a pure reorganisation).

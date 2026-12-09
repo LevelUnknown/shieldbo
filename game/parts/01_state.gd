@@ -103,6 +103,8 @@ var _rings: Array[Dictionary] = []  # the red flash ring on a hit: {age}
 var _puffs: Array[Dictionary] = []  # smoke puffs where a ninja cat pops in or out: {pos, age}
 var _smoke: Array[Dictionary] = []  # smoke trails behind deflects going awry and a crashing UFO: {pos, age} (capped)
 var _booms: Array[Dictionary] = []  # an explosion's white flash: {pos, age}
+var _col: Dictionary[String, Color] = {}  # Config's colours, copied once in _ready for the draws: a lookup here
+	# is much cheaper than a call into Config, dozens of times a frame (D-141). Config stays the source.
 var _font: Font  # for the dog's "WOOF!", looked up once
 var frozen := 0.0  # seconds the shield stays frozen after a snowball (public: the smoke test reads it)
 var splat := 0.0  # seconds left of a custard pie's cream on the screen (public: the smoke test reads it)

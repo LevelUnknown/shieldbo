@@ -64,6 +64,8 @@ func _ready() -> void:
 	ufo.boom = _explode
 	ufo.downed.connect(_on_ufo_downed)
 	ufo.bored.connect(_on_ufo_bored)
+	for k: String in Config.COLORS:
+		_col[k] = Config.color(k)
 	_font = UI.font(true)
 	if _font == null:
 		_font = ThemeDB.fallback_font

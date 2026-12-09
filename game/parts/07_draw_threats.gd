@@ -75,25 +75,25 @@ func _heading(t: Dictionary) -> float:
 func _draw_missile(t: Dictionary) -> void:
 	fx.draw_set_transform(t["pos"], _heading(t), Vector2(1.3, 1.3))  # the smallest threat: drawn a bit bigger
 	var trail := 10.0 + 10.0 * _flicker(t)
-	fx.draw_rect(Rect2(-13.0 - trail, -4, trail, 8), Config.color("fire"))
+	fx.draw_rect(Rect2(-13.0 - trail, -4, trail, 8), _col["fire"])
 	fx.draw_rect(Rect2(-13.0 - trail * 0.5, -2, trail * 0.5, 4), Color(1, 1, 0.75))
 	fx.draw_rect(Rect2(-15, -6, 32, 12), Color(0, 0, 0, 0.85))  # outline
-	fx.draw_rect(Rect2(-13, -4, 26, 8), Config.color("missile"))
-	fx.draw_rect(Rect2(-13, -8, 6, 16), Config.color("missile").darkened(0.3))  # fins
-	fx.draw_rect(Rect2(9, -4, 6, 8), Config.color("bad"))  # warhead
+	fx.draw_rect(Rect2(-13, -4, 26, 8), _col["missile"])
+	fx.draw_rect(Rect2(-13, -8, 6, 16), _col["missile"].darkened(0.3))  # fins
+	fx.draw_rect(Rect2(9, -4, 6, 8), _col["bad"])  # warhead
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_rocket(t: Dictionary) -> void:
 	fx.draw_set_transform(t["pos"], _heading(t), Vector2.ONE)
 	var flame := 18.0 + 22.0 * _flicker(t) * clampf(float(t["speed"]) / T.ROCKET_MAX, 0.4, 1.0)
-	fx.draw_rect(Rect2(-20.0 - flame, -6, flame, 12), Config.color("fire"))
+	fx.draw_rect(Rect2(-20.0 - flame, -6, flame, 12), _col["fire"])
 	fx.draw_rect(Rect2(-20.0 - flame * 0.6, -3, flame * 0.6, 6), Color(1, 1, 0.75))
 	fx.draw_rect(Rect2(-23, -10, 46, 20), Color(0, 0, 0, 0.85))
-	fx.draw_rect(Rect2(-20, -7, 40, 14), Config.color("rocket"))
-	fx.draw_rect(Rect2(-6, -7, 6, 14), Config.color("text"))  # white band
-	fx.draw_rect(Rect2(-20, -12, 8, 24), Config.color("rocket").darkened(0.35))  # fins
-	fx.draw_rect(Rect2(14, -5, 8, 10), Config.color("missile"))  # nose cone
+	fx.draw_rect(Rect2(-20, -7, 40, 14), _col["rocket"])
+	fx.draw_rect(Rect2(-6, -7, 6, 14), _col["text"])  # white band
+	fx.draw_rect(Rect2(-20, -12, 8, 24), _col["rocket"].darkened(0.35))  # fins
+	fx.draw_rect(Rect2(14, -5, 8, 10), _col["missile"])  # nose cone
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -113,7 +113,7 @@ func _draw_tesla(t: Dictionary) -> void:
 	var p: Vector2 = t["pos"]
 	var v: Vector2 = t["vel"]
 	var back := -v.normalized() if v.length() > 1.0 else Vector2.DOWN
-	var col := Config.color("tesla")
+	var col := _col["tesla"]
 	var out: bool = t["state"] != "in"
 	var a := 1.0 if not out else 0.45 + 0.4 * _hash01(floorf(_clock * 20.0) + float(t["phase"]))
 	var age: float = t["age"]
@@ -157,7 +157,7 @@ func _draw_laser(t: Dictionary) -> void:
 	# in the true last 0.2 s it turns solid and bright: "fires now". Firing: a thick wobbling beam, a muzzle flare, a
 	# splash where it lands (and the reflected beam when blocked), and the turret kicks back.
 	var em: Vector2 = t["emitter"]
-	var col := Config.color("laser")
+	var col := _col["laser"]
 	var dir := (_center - em).normalized()
 	var turret := not t.has("follow")  # a boss's eye: the boss is its body
 	var kick := 0.0
@@ -214,13 +214,13 @@ func _draw_laser(t: Dictionary) -> void:
 	# (scaled up and drawn forward of the emitter point, which sits just inside the screen edge, so all of it shows)
 	fx.draw_set_transform(em - dir * kick, dir.angle(), Vector2(TURRET_SCALE, TURRET_SCALE))
 	var dark := Color(0, 0, 0, 0.85)
-	var metal := Config.color("missile")
+	var metal := _col["missile"]
 	fx.draw_rect(Rect2(-13, -19, 34, 38), dark)  # body outline
 	fx.draw_rect(Rect2(15, -10, 26, 20), dark)  # barrel outline
 	fx.draw_rect(Rect2(-10, -16, 28, 32), metal.darkened(0.5))
 	fx.draw_rect(Rect2(-10, -16, 28, 6), metal.darkened(0.1))  # lit top edge
 	fx.draw_rect(Rect2(-10, 10, 28, 6), metal.darkened(0.7))  # shaded bottom
-	fx.draw_rect(Rect2(-4, -4, 8, 8), Config.color("bad"))  # a red status light
+	fx.draw_rect(Rect2(-4, -4, 8, 8), _col["bad"])  # a red status light
 	fx.draw_rect(Rect2(18, -7, 20, 14), metal.darkened(0.25))  # the barrel
 	fx.draw_rect(Rect2(22, -7, 3, 14), metal.darkened(0.6))  # its rings
 	fx.draw_rect(Rect2(29, -7, 3, 14), metal.darkened(0.6))
@@ -257,23 +257,23 @@ func _draw_grenade(t: Dictionary) -> void:
 		fx.draw_rect(Rect2(x - w - 8.0, gy + 1.0, w * 2.0 + 16.0, 6.0), shade)
 	fx.draw_set_transform(t["pos"], float(t["spin"]) * 6.0 * float(t["age"]), Vector2(1.25, 1.25))
 	var dark := Color(0, 0, 0, 0.85)
-	var body := Config.color("ground_top")
-	var metal := Config.color("missile")
+	var body := _col["ground_top"]
+	var metal := _col["missile"]
 	for r: Rect2 in NADE_OUTLINE:
 		fx.draw_rect(r, dark)
 	fx.draw_rect(Rect2(-8, -10, 16, 22), body)
 	fx.draw_rect(Rect2(-11, -6, 22, 14), body)
-	fx.draw_rect(Rect2(-11, 0, 22, 3), Config.color("secondary"))  # the pineapple grooves
-	fx.draw_rect(Rect2(-1.5, -10, 3, 22), Config.color("secondary"))
-	fx.draw_rect(Rect2(-7, -7, 4, 4), Config.color("good"))  # shine
+	fx.draw_rect(Rect2(-11, 0, 22, 3), _col["secondary"])  # the pineapple grooves
+	fx.draw_rect(Rect2(-1.5, -10, 3, 22), _col["secondary"])
+	fx.draw_rect(Rect2(-7, -7, 4, 4), _col["good"])  # shine
 	fx.draw_rect(Rect2(-4, -17, 8, 6), metal)  # cap
 	fx.draw_rect(Rect2(5, -15, 3, 11), metal.darkened(0.3))  # the spoon
 	var f := _flicker(t)
 	var s := 4.0 + 6.0 * f
 	var tip := Vector2(0, -22)
-	fx.draw_circle(tip, 9.0 + 5.0 * f, Color(Config.color("fire"), 0.35))
-	fx.draw_rect(Rect2(tip - Vector2(s, 2), Vector2(s * 2.0, 4)), Config.color("fire"))
-	fx.draw_rect(Rect2(tip - Vector2(2, s), Vector2(4, s * 2.0)), Config.color("fire"))
+	fx.draw_circle(tip, 9.0 + 5.0 * f, Color(_col["fire"], 0.35))
+	fx.draw_rect(Rect2(tip - Vector2(s, 2), Vector2(s * 2.0, 4)), _col["fire"])
+	fx.draw_rect(Rect2(tip - Vector2(2, s), Vector2(4, s * 2.0)), _col["fire"])
 	fx.draw_rect(Rect2(tip - Vector2(2, 2), Vector2(4, 4)), Color.WHITE)
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -287,7 +287,7 @@ func _draw_gunner(t: Dictionary) -> void:
 		a = 1.0 - clampf(float(t["shot_age"]) / T.BURST_FADE, 0.0, 1.0)
 	fx.draw_set_transform(em, (_center - em).angle(), Vector2.ONE)
 	var kick := 4.0 if float(t["shot_age"]) < 0.05 else 0.0
-	var metal := Config.color("missile")
+	var metal := _col["missile"]
 	if t.has("follow"):
 		# A boss's chin gun: the boss is its body, so only the glint and the muzzle flash, at its muzzle
 		_gun_light(t, Vector2(4, 0))
@@ -297,10 +297,10 @@ func _draw_gunner(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(-18, -17, 30, 34), Color(0, 0, 0, 0.85 * a))  # body outline
 	fx.draw_rect(Rect2(8 - kick, -4, 24, 8), Color(metal.darkened(0.45), a))
 	fx.draw_rect(Rect2(28 - kick, -5, 6, 10), Color(metal, a))  # muzzle
-	fx.draw_rect(Rect2(-15, -14, 24, 28), Color(Config.color("muted"), a))
-	fx.draw_rect(Rect2(-15, -14, 24, 6), Color(Config.color("text"), a))  # lit top edge
+	fx.draw_rect(Rect2(-15, -14, 24, 28), Color(_col["muted"], a))
+	fx.draw_rect(Rect2(-15, -14, 24, 6), Color(_col["text"], a))  # lit top edge
 	fx.draw_rect(Rect2(-15, 8, 24, 6), Color(metal.darkened(0.4), a))  # shaded bottom edge
-	fx.draw_rect(Rect2(-5, -5, 8, 10), Color(Config.color("bad"), a))  # the red eye slit
+	fx.draw_rect(Rect2(-5, -5, 8, 10), Color(_col["bad"], a))  # the red eye slit
 	_gun_light(t, Vector2(38 - kick, 0))
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -318,11 +318,11 @@ func _gun_light(t: Dictionary, tip: Vector2) -> void:
 	if t["state"] == "in" and float(t["age"]) < float(t["tele"]):
 		var k := _glint(t)
 		var s := 5.0 + 13.0 * k * (0.7 + 0.3 * _flicker(t))
-		fx.draw_rect(Rect2(tip - Vector2(s + 5.0, s + 5.0), Vector2(s + 5.0, s + 5.0) * 2.0), Color(Config.color("fire"), 0.3))
+		fx.draw_rect(Rect2(tip - Vector2(s + 5.0, s + 5.0), Vector2(s + 5.0, s + 5.0) * 2.0), Color(_col["fire"], 0.3))
 		fx.draw_rect(Rect2(tip - Vector2(s, 2), Vector2(s * 2.0, 4)), Color.WHITE)
 		fx.draw_rect(Rect2(tip - Vector2(2, s), Vector2(4, s * 2.0)), Color.WHITE)
 	elif float(t["shot_age"]) < 0.06:
-		fx.draw_rect(Rect2(tip + Vector2(-2, -9), Vector2(20, 18)), Config.color("fire"))
+		fx.draw_rect(Rect2(tip + Vector2(-2, -9), Vector2(20, 18)), _col["fire"])
 		fx.draw_rect(Rect2(tip + Vector2(0, -4), Vector2(12, 8)), Color.WHITE)
 
 
@@ -330,10 +330,10 @@ func _draw_bullet(t: Dictionary) -> void:
 	# Small but bright: a white-tipped slug with a tracer streak, so a line of five reads as a burst
 	var v: Vector2 = t["vel"]
 	fx.draw_set_transform(t["pos"], v.angle(), Vector2.ONE)
-	fx.draw_rect(Rect2(-38, -3, 26, 6), Color(Config.color("fire"), 0.55))
+	fx.draw_rect(Rect2(-38, -3, 26, 6), Color(_col["fire"], 0.55))
 	fx.draw_rect(Rect2(-13, -7, 26, 14), Color(0, 0, 0, 0.85))
-	fx.draw_rect(Rect2(-10, -4, 20, 8), Config.color("fire"))
-	fx.draw_rect(Rect2(3, -4, 7, 8), Config.color("text"))
+	fx.draw_rect(Rect2(-10, -4, 20, 8), _col["fire"])
+	fx.draw_rect(Rect2(3, -4, 7, 8), _col["text"])
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -342,12 +342,12 @@ func _draw_homing(t: Dictionary) -> void:
 	# and burns solid once locked on (from then on it flies straight). A blocked one goes dark.
 	fx.draw_set_transform(t["pos"], _heading(t), Vector2(1.3, 1.3))
 	var trail := 10.0 + 10.0 * _flicker(t)
-	fx.draw_rect(Rect2(-13.0 - trail, -4, trail, 8), Config.color("fire"))
+	fx.draw_rect(Rect2(-13.0 - trail, -4, trail, 8), _col["fire"])
 	fx.draw_rect(Rect2(-13.0 - trail * 0.5, -2, trail * 0.5, 4), Color(1, 1, 0.75))
 	fx.draw_rect(Rect2(-15, -6, 32, 12), Color(0, 0, 0, 0.85))
-	fx.draw_rect(Rect2(-13, -4, 26, 8), Config.color("rocket"))
-	fx.draw_rect(Rect2(-13, -8, 6, 16), Config.color("rocket").darkened(0.35))  # fins
-	var light := Config.color("laser")
+	fx.draw_rect(Rect2(-13, -4, 26, 8), _col["rocket"])
+	fx.draw_rect(Rect2(-13, -8, 6, 16), _col["rocket"].darkened(0.35))  # fins
+	var light := _col["laser"]
 	var lit: bool = t["state"] == "in" and (t["locked"] or int(float(t["age"]) * 8.0) % 2 == 0)
 	if lit:
 		fx.draw_circle(Vector2(12, 0), 10.0, Color(light, 0.35))
@@ -360,23 +360,23 @@ func _draw_crate(t: Dictionary) -> void:
 	# canopy as a pivot, like a pendulum; the box (the part that collides) sits on t.pos when it hangs straight.
 	fx.draw_set_transform((t["pos"] as Vector2) + Vector2(0, -48), -0.15 * float(t["sway"]), Vector2.ONE)
 	var dark := Color(0, 0, 0, 0.85)
-	var white := Config.color("text")
-	var gold := Config.color("soldier")
+	var white := _col["text"]
+	var gold := _col["soldier"]
 	for r: Rect2 in CRATE_DOME:
 		fx.draw_rect(r.grow(3), dark)
 	for r: Rect2 in CRATE_DOME:
 		fx.draw_rect(r, white)
 	for x: float in CRATE_HEM:
-		fx.draw_rect(Rect2(x, 6, 20, 4), Config.color("muted"))
+		fx.draw_rect(Rect2(x, 6, 20, 4), _col["muted"])
 	for c: Vector2 in CRATE_CORDS:
 		fx.draw_line(Vector2(c.x, 10), Vector2(c.y, 34), Color(white, 0.85), 2.0)
 	var since := float(t["age"]) - float(t["shimmer"])
 	if t["shimmer"] >= 0.0 and since < 0.6:
 		# The teaching crate slipping through the shield: a flickering shield-blue glow round the box
 		var a := (1.0 - since / 0.6) * (0.6 + 0.4 * _flicker(t))
-		fx.draw_rect(Rect2(-26, 22, 52, 52), Color(Config.color("shield"), 0.45 * a))
+		fx.draw_rect(Rect2(-26, 22, 52, 52), Color(_col["shield"], 0.45 * a))
 		for r: Rect2 in CRATE_FRAME:
-			fx.draw_rect(r, Color(Config.color("shield"), a))  # a bright blue frame round the box
+			fx.draw_rect(r, Color(_col["shield"], a))  # a bright blue frame round the box
 	if t.has("power"):
 		power.draw_box(fx, t["power"])  # a power-up's box instead of the crate's (D-126)
 		fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -387,8 +387,8 @@ func _draw_crate(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(-14, 58, 28, 4), gold.darkened(0.35))
 	fx.draw_rect(Rect2(-5, 39, 10, 18), dark)
 	fx.draw_rect(Rect2(-9, 43, 18, 10), dark)
-	fx.draw_rect(Rect2(-3, 41, 6, 14), Config.color("good"))
-	fx.draw_rect(Rect2(-7, 45, 14, 6), Config.color("good"))
+	fx.draw_rect(Rect2(-3, 41, 6, 14), _col["good"])
+	fx.draw_rect(Rect2(-7, 45, 14, 6), _col["good"])
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -402,7 +402,7 @@ func _draw_archer(t: Dictionary) -> void:
 		a = 1.0 - clampf(float(t["shot_age"]) / T.ARROW_BOW_FADE, 0.0, 1.0)
 	fx.draw_set_transform(em, float(t["aim"]), Vector2.ONE)
 	var dark := Color(0, 0, 0, 0.85 * a)
-	var wood := Color(Config.color("wood"), a)
+	var wood := Color(_col["wood"], a)
 	var nocked: bool = t["state"] == "in" and float(t["shot_age"]) > 0.08
 	var pull := -12.0 if nocked else 0.0
 	for r: Rect2 in BOW:
@@ -411,21 +411,21 @@ func _draw_archer(t: Dictionary) -> void:
 		fx.draw_rect(Rect2(pull - 4.0, -4, 34.0 - pull, 8), dark)
 	for r: Rect2 in BOW:
 		fx.draw_rect(r, wood)
-	var string := Color(Config.color("text"), 0.9 * a)
+	var string := Color(_col["text"], 0.9 * a)
 	fx.draw_line(Vector2(2, -30), Vector2(2.0 + pull, 0), string, 2.0)
 	fx.draw_line(Vector2(2.0 + pull, 0), Vector2(2, 30), string, 2.0)
 	if nocked:
 		fx.draw_rect(Rect2(pull, -1.5, 22.0 - pull, 3), wood)
-		fx.draw_rect(Rect2(22, -3, 7, 6), Config.color("missile"))
-		fx.draw_rect(Rect2(pull - 2.0, -4, 7, 2), Config.color("text"))
-		fx.draw_rect(Rect2(pull - 2.0, 2, 7, 2), Config.color("text"))
+		fx.draw_rect(Rect2(22, -3, 7, 6), _col["missile"])
+		fx.draw_rect(Rect2(pull - 2.0, -4, 7, 2), _col["text"])
+		fx.draw_rect(Rect2(pull - 2.0, 2, 7, 2), _col["text"])
 		if t["fire"]:
 			_flame(Vector2(26, 0), _flicker(t))  # a fire volley: the nocked arrow is already alight
 	if t["state"] == "in" and float(t["age"]) < float(t["tele"]):
 		var k := _glint(t)
 		var tip := Vector2(30, 0)
 		var sz := 4.0 + 11.0 * k * (0.7 + 0.3 * _flicker(t))
-		fx.draw_rect(Rect2(tip - Vector2(sz + 5.0, sz + 5.0), Vector2(sz + 5.0, sz + 5.0) * 2.0), Color(Config.color("fire"), 0.3))
+		fx.draw_rect(Rect2(tip - Vector2(sz + 5.0, sz + 5.0), Vector2(sz + 5.0, sz + 5.0) * 2.0), Color(_col["fire"], 0.3))
 		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), Color.WHITE)
 		fx.draw_rect(Rect2(tip - Vector2(2, sz), Vector2(4, sz * 2.0)), Color.WHITE)
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -444,14 +444,14 @@ func _draw_arrow(t: Dictionary) -> void:
 		a = 1.0 - clampf((float(t["age"]) - float(t["stuck_at"]) - T.ARROW_STICK) / T.ARROW_FADE, 0.0, 1.0)
 	fx.draw_set_transform(t["pos"], ang, Vector2(1.25, 1.25))
 	var dark := Color(0, 0, 0, 0.85 * a)
-	var wood := Color(Config.color("wood"), a)
-	var white := Color(Config.color("text"), a)
+	var wood := Color(_col["wood"], a)
+	var white := Color(_col["text"], a)
 	var burning: bool = t["fire"] and st != "stuck"
 	if burning and st == "in":
 		# A fire arrow's flickering flame trail
 		var trail := 18.0 + 16.0 * _flicker(t)
-		fx.draw_rect(Rect2(-24.0 - trail, -4, trail, 8), Color(Config.color("rocket"), 0.8))
-		fx.draw_rect(Rect2(-22.0 - trail * 0.6, -2, trail * 0.6, 4), Config.color("fire"))
+		fx.draw_rect(Rect2(-24.0 - trail, -4, trail, 8), Color(_col["rocket"], 0.8))
+		fx.draw_rect(Rect2(-22.0 - trail * 0.6, -2, trail * 0.6, 4), _col["fire"])
 	var front := 0.0 if st == "stuck" else 14.0  # stuck: everything ahead of the middle is in the ground
 	fx.draw_rect(Rect2(-27, -7, 13, 14), dark)  # fletching outline
 	fx.draw_rect(Rect2(-27, -4, front + 27.0, 8), dark)
@@ -461,7 +461,7 @@ func _draw_arrow(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(-25, -5, 9, 3), white)
 	fx.draw_rect(Rect2(-25, 2, 9, 3), white)
 	if st != "stuck":
-		var grey := Color(Config.color("missile"), a)
+		var grey := Color(_col["missile"], a)
 		fx.draw_rect(Rect2(14, -4, 6, 8), grey)
 		fx.draw_rect(Rect2(20, -2, 3, 4), grey)
 	if burning:
@@ -472,9 +472,9 @@ func _draw_arrow(t: Dictionary) -> void:
 func _flame(at: Vector2, f: float) -> void:
 	# A burning tip in the current transform: a flickering glow, a red-orange flame, a hot yellow-white core
 	var glow := 10.0 + 4.0 * f
-	fx.draw_rect(Rect2(at - Vector2(glow, glow), Vector2(glow, glow) * 2.0), Color(Config.color("fire"), 0.3))
-	fx.draw_rect(Rect2(at + Vector2(-7, -6 - 3.0 * f), Vector2(12, 12 + 3.0 * f)), Config.color("rocket"))
-	fx.draw_rect(Rect2(at + Vector2(-4, -3 - 2.0 * f), Vector2(7, 7 + 2.0 * f)), Config.color("fire"))
+	fx.draw_rect(Rect2(at - Vector2(glow, glow), Vector2(glow, glow) * 2.0), Color(_col["fire"], 0.3))
+	fx.draw_rect(Rect2(at + Vector2(-7, -6 - 3.0 * f), Vector2(12, 12 + 3.0 * f)), _col["rocket"])
+	fx.draw_rect(Rect2(at + Vector2(-4, -3 - 2.0 * f), Vector2(7, 7 + 2.0 * f)), _col["fire"])
 	fx.draw_rect(Rect2(at + Vector2(-2, -1), Vector2(3, 3)), Color(1, 1, 0.75))
 
 
@@ -503,7 +503,7 @@ func _draw_dog(t: Dictionary) -> void:
 		fx.draw_rect(Rect2(pos.x - w, _ground_y() - 3.0, w * 2.0, 6.0), Color(0, 0, 0, 0.35))
 	fx.draw_set_transform(pos + Vector2(0, 24.0 * (1.0 - squash)), tilt, Vector2(face, squash))
 	var dark := Color(0, 0, 0, 0.9)
-	var coat := Config.color("dog")
+	var coat := _col["dog"]
 	var legs: Array = DOG_LEGS[pose]
 	var tip: Rect2 = DOG_TAIL[1 + int(float(t["age"]) * (24.0 if act == "bark" else 10.0)) % 2]
 	for r: Rect2 in DOG_COAT:
@@ -521,17 +521,17 @@ func _draw_dog(t: Dictionary) -> void:
 		fx.draw_rect(r, coat)
 	fx.draw_rect(Rect2(-16, 4, 28, 4), coat.lightened(0.3))  # light belly
 	fx.draw_rect(Rect2(16, -24, 16, 4), coat.lightened(0.3))  # lit top of the head
-	fx.draw_rect(Rect2(10, -6, 7, 14), Config.color("bandana"))  # collar
-	fx.draw_rect(Rect2(11, 6, 5, 5), Config.color("soldier"))  # its tag
-	fx.draw_rect(DOG_EAR, Config.color("dog_dark"))
-	fx.draw_rect(Rect2(20, -20, 8, 8), Config.color("text"))  # a big eye...
+	fx.draw_rect(Rect2(10, -6, 7, 14), _col["bandana"])  # collar
+	fx.draw_rect(Rect2(11, 6, 5, 5), _col["soldier"])  # its tag
+	fx.draw_rect(DOG_EAR, _col["dog_dark"])
+	fx.draw_rect(Rect2(20, -20, 8, 8), _col["text"])  # a big eye...
 	fx.draw_rect(Rect2(24, -18, 4, 5), dark)  # ...looking ahead
 	fx.draw_rect(Rect2(36, -19, 7, 6), dark)  # nose
 	if act != "hop":
-		fx.draw_rect(Rect2(29, 0, 6, 8), Config.color("tongue"))  # panting, not snarling
+		fx.draw_rect(Rect2(29, 0, 6, 8), _col["tongue"])  # panting, not snarling
 	if float(t["bark_at"]) >= 0.0 and float(t["age"]) - float(t["bark_at"]) < T.DOG_BARK_SHOW:
 		# "Woof!": three little lines by its mouth
-		var col := Config.color("text")
+		var col := _col["text"]
 		fx.draw_line(Vector2(48, -18), Vector2(58, -26), col, 3.0)
 		fx.draw_line(Vector2(50, -10), Vector2(62, -10), col, 3.0)
 		fx.draw_line(Vector2(48, -2), Vector2(58, 6), col, 3.0)
@@ -543,7 +543,7 @@ func _draw_dog(t: Dictionary) -> void:
 		var at := pos + Vector2(face * 34.0 - 80.0, -46.0 - 10.0 * k)
 		var a := 1.0 if k < 0.7 else (1.0 - k) / 0.3
 		fx.draw_string(_font, at + Vector2(2, 2), "WOOF!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(0, 0, 0, 0.8 * a))
-		fx.draw_string(_font, at, "WOOF!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(Config.color("text"), a))
+		fx.draw_string(_font, at, "WOOF!", HORIZONTAL_ALIGNMENT_CENTER, 160, 30, Color(_col["text"], a))
 
 
 func _draw_cat(t: Dictionary) -> void:
@@ -557,8 +557,8 @@ func _draw_cat(t: Dictionary) -> void:
 	var face := 1.0 if _center.x >= em.x else -1.0
 	var squash := 0.84 if act == "crouch" else 1.06
 	fx.draw_set_transform(em + Vector2(0, 24.0 * (1.0 - squash)), 0.0, Vector2(face, squash))
-	var edge := Config.color("cat_edge")
-	var body := Config.color("cat")
+	var edge := _col["cat_edge"]
+	var body := _col["cat"]
 	var paw := Rect2(10, -6, 22, 8) if act == "throw" else Rect2(10, -10, 9, 12)  # flung out / raised to throw
 	var flutter := 2.0 * float(int(float(t["age"]) * 8.0) % 2)
 	for r: Rect2 in CAT_SHAPE:
@@ -567,22 +567,22 @@ func _draw_cat(t: Dictionary) -> void:
 	for r: Rect2 in CAT_SHAPE:
 		fx.draw_rect(r, body)
 	fx.draw_rect(paw, body)
-	var red := Config.color("bandana")
+	var red := _col["bandana"]
 	for r: Rect2 in CAT_BAND_TAILS:
 		fx.draw_rect(Rect2(r.position + Vector2(0, flutter), r.size), red)
 	fx.draw_rect(Rect2(-16, -30, 32, 6), red)  # the headband
-	fx.draw_rect(Rect2(-13, -37, 4, 4), Config.color("tongue"))  # pink ear insides
-	fx.draw_rect(Rect2(11, -37, 4, 4), Config.color("tongue"))
-	fx.draw_rect(Rect2(-6, -22, 8, 8), Config.color("text"))  # big white eyes...
-	fx.draw_rect(Rect2(6, -22, 8, 8), Config.color("text"))
+	fx.draw_rect(Rect2(-13, -37, 4, 4), _col["tongue"])  # pink ear insides
+	fx.draw_rect(Rect2(11, -37, 4, 4), _col["tongue"])
+	fx.draw_rect(Rect2(-6, -22, 8, 8), _col["text"])  # big white eyes...
+	fx.draw_rect(Rect2(6, -22, 8, 8), _col["text"])
 	fx.draw_rect(Rect2(-1, -20, 3, 5), body)  # ...looking at him
 	fx.draw_rect(Rect2(11, -20, 3, 5), body)
-	fx.draw_rect(Rect2(12, -12, 4, 3), Config.color("tongue"))  # a little pink nose
+	fx.draw_rect(Rect2(12, -12, 4, 3), _col["tongue"])  # a little pink nose
 	if act == "crouch":
 		var k := clampf(float(t["act_t"]) / T.CAT_CROUCH, 0.0, 1.0)
 		var tip := Vector2(16, -12)
 		var sz := 4.0 + 10.0 * k
-		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(Config.color("text"), 0.25))
+		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(_col["text"], 0.25))
 		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), Color.WHITE)
 		fx.draw_rect(Rect2(tip - Vector2(2, sz), Vector2(4, sz * 2.0)), Color.WHITE)
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -599,11 +599,11 @@ func _draw_cannon(t: Dictionary) -> void:
 		kick = 10.0 if float(t["shot_age"]) < 0.15 else 0.0
 	# Mirrored on the left wall (side -1), so the fuse is on the barrel's inner side, in sight
 	fx.draw_set_transform(em - Vector2.from_angle(float(t["aim"])) * kick, float(t["aim"]), Vector2(1.0, float(t["side"])))
-	var edge := Color(Config.color("ball_edge"), a)
+	var edge := Color(_col["ball_edge"], a)
 	for r: Rect2 in BARREL:
 		fx.draw_rect(r.grow(3.0), edge)
 	for r: Rect2 in BARREL:
-		fx.draw_rect(r, Color(Config.color("ball"), a))
+		fx.draw_rect(r, Color(_col["ball"], a))
 	fx.draw_rect(Rect2(-38, -8, 46, 3), edge)  # the lit top of the barrel
 	fx.draw_rect(Rect2(12, -12, 3, 24), edge)  # and of the muzzle ring
 	if t["state"] == "in":
@@ -611,8 +611,8 @@ func _draw_cannon(t: Dictionary) -> void:
 		var k := _glint(t)
 		var tip := Vector2(-30, -16)
 		var sz := 4.0 + 8.0 * k * (0.6 + 0.4 * _flicker(t))
-		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(Config.color("fire"), 0.3))
-		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), Config.color("fire"))
+		fx.draw_rect(Rect2(tip - Vector2(sz + 4.0, sz + 4.0), Vector2(sz + 4.0, sz + 4.0) * 2.0), Color(_col["fire"], 0.3))
+		fx.draw_rect(Rect2(tip - Vector2(sz, 2), Vector2(sz * 2.0, 4)), _col["fire"])
 		fx.draw_rect(Rect2(tip - Vector2(2, sz), Vector2(4, sz * 2.0)), Color.WHITE)
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -633,13 +633,13 @@ func _draw_rock(at: Vector2, rot: float, scale: float) -> void:
 	# rock drawn smaller.
 	fx.draw_set_transform(at, rot, Vector2(scale, scale))
 	var dark := Color(0, 0, 0, 0.9)
-	var grey := Config.color("rock")
+	var grey := _col["rock"]
 	for r: Rect2 in ROCK_SHAPE:
 		fx.draw_rect(r.grow(3.0 / scale), dark)
 	for r: Rect2 in ROCK_SHAPE:
 		fx.draw_rect(r, grey)
-	fx.draw_rect(Rect2(-12, -10, 12, 6), Config.color("missile"))
-	fx.draw_rect(Rect2(-9, -16, 10, 4), Config.color("missile"))
+	fx.draw_rect(Rect2(-12, -10, 12, 6), _col["missile"])
+	fx.draw_rect(Rect2(-9, -16, 10, 4), _col["missile"])
 	fx.draw_rect(Rect2(0, 6, 14, 6), grey.darkened(0.45))
 	fx.draw_rect(Rect2(-6, -2, 6, 4), grey.darkened(0.45))  # a crack-like pit
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -649,19 +649,19 @@ func _draw_trickle(t: Dictionary) -> void:
 	# A rock about to break loose: grit and pebbles trickling down from where it will fall, thickening as it nears
 	var p: Vector2 = t["pos"]
 	var k := 1.0 - clampf(float(t["wait"]) / T.ROCK_WARN, 0.0, 1.0)
-	var col := Color(Config.color("muted"), 0.5 + 0.5 * k)
+	var col := Color(_col["muted"], 0.5 + 0.5 * k)
 	for i in 4:
 		var fall := fmod(float(t["age"]) * 140.0 + i * 13.0, 46.0)  # each speck drops, then starts again at the top
 		var sz := 4.0 + 3.0 * k
 		fx.draw_rect(Rect2(p + Vector2((i - 1.5) * 9.0, fall - 8.0) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), col)
-	fx.draw_rect(Rect2(p + Vector2(-14, -12), Vector2(28, 6)), Color(Config.color("rock"), 0.6 * k))  # a crumbly lip
+	fx.draw_rect(Rect2(p + Vector2(-14, -12), Vector2(28, 6)), Color(_col["rock"], 0.6 * k))  # a crumbly lip
 
 
 func _draw_frost() -> void:
 	# A frozen shield: an icy white-blue crust over the arc with twinkling frost, melting away at the very end
 	var a := clampf(frozen / 0.3, 0.0, 1.0)
 	var half := T.SHIELD_HALF_ARC * power.arc()
-	fx.draw_arc(_center, T.SHIELD_RADIUS, aim - half - 0.03, aim + half + 0.03, 24, Color(Config.color("ice"), 0.85 * a), 18.0)
+	fx.draw_arc(_center, T.SHIELD_RADIUS, aim - half - 0.03, aim + half + 0.03, 24, Color(_col["ice"], 0.85 * a), 18.0)
 	fx.draw_arc(_center, T.SHIELD_RADIUS + 3.0, aim - half * 0.85, aim + half * 0.85, 24, Color(1, 1, 1, 0.7 * a), 5.0)
 	for i in 5:
 		var at := _center + Vector2.from_angle(aim + half * 0.9 * (i / 2.0 - 1.0)) \

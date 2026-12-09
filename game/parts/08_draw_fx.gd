@@ -21,8 +21,8 @@ func _draw_fx() -> void:
 			fx.draw_rect(Rect2(c + d * (16.0 + 40.0 * k) - Vector2(sz, sz) * 0.5, Vector2(sz, sz)), smoke)
 		if k < 0.5:
 			var w := 40.0 * (1.0 - k)
-			fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(Config.color("text"), 0.7 * (1.0 - 2.0 * k)))
-	var smoke := Config.color("muted")
+			fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(_col["text"], 0.7 * (1.0 - 2.0 * k)))
+	var smoke := _col["muted"]
 	for p in _smoke:
 		# Smoke trails (D-134): a grey block growing and fading where the deflect was a moment ago
 		var k: float = p["age"] / T.SMOKE_TIME
@@ -62,11 +62,11 @@ func _draw_fx() -> void:
 				_draw_cannon(t)
 			# Drawn a little bigger than they collide, like the missile: they must read on a small phone
 			"ball":
-				_draw_round(t["pos"], float(t["r"]) * 1.2, Config.color("ball"), Config.color("ball_edge"),
-					Color(Config.color("ball_edge"), 0.45))
+				_draw_round(t["pos"], float(t["r"]) * 1.2, _col["ball"], _col["ball_edge"],
+					Color(_col["ball_edge"], 0.45))
 			"snowball":
 				if float(t.get("wait", 0.0)) <= 0.0:
-					_draw_round(t["pos"], float(t["r"]) * 1.3, Config.color("text"), Color(0, 0, 0, 0.85), Config.color("ice"))
+					_draw_round(t["pos"], float(t["r"]) * 1.3, _col["text"], Color(0, 0, 0, 0.85), _col["ice"])
 			"rock":
 				if float(t["wait"]) > 0.0:
 					_draw_trickle(t)
@@ -107,7 +107,7 @@ func _draw_fx() -> void:
 		var k: float = b["age"] / T.BOOM_TIME
 		var w := 54.0 * (1.0 - 0.5 * k)
 		var c: Vector2 = b["pos"]
-		fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(Config.color("fire"), 0.8 * (1.0 - k)))
+		fx.draw_rect(Rect2(c - Vector2(w, w) * 0.5, Vector2(w, w)), Color(_col["fire"], 0.8 * (1.0 - k)))
 		fx.draw_rect(Rect2(c - Vector2(w, w) * 0.3, Vector2(w, w) * 0.6), Color(1, 1, 1, 1.0 - k))
 	for s in _sparks:
 		var k: float = s["age"] / 0.3
@@ -117,7 +117,7 @@ func _draw_fx() -> void:
 	for r in _rings:
 		var k: float = r["age"] / 0.4
 		var c := _center + Vector2(0, 14)
-		fx.draw_arc(c, 40.0 + 60.0 * k, 0, TAU, 40, Color(Config.color("bad"), 1.0 - k), 10.0 * (1.0 - k) + 2.0)
+		fx.draw_arc(c, 40.0 + 60.0 * k, 0, TAU, 40, Color(_col["bad"], 1.0 - k), 10.0 * (1.0 - k) + 2.0)
 	if not _pops.is_empty():
 		var font := _font  # (UI.font(true), or the fallback: looked up once in _ready)
 		for p in _pops:
@@ -146,10 +146,10 @@ func _draw_plane(t: Dictionary) -> void:
 	for r: Rect2 in PLANE_LOW:
 		fx.draw_rect(r.grow(2.5), dark)
 	for r: Rect2 in PLANE_LOW:
-		fx.draw_rect(r, Config.color("muted"))
+		fx.draw_rect(r, _col["muted"])
 	for r: Rect2 in PLANE_TOP:
-		fx.draw_rect(r, Config.color("text"))
-	fx.draw_rect(Rect2(-18, -1.5, 36, 3), Config.color("muted").darkened(0.25))  # the centre fold
+		fx.draw_rect(r, _col["text"])
+	fx.draw_rect(Rect2(-18, -1.5, 36, 3), _col["muted"].darkened(0.25))  # the centre fold
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -159,9 +159,9 @@ func _draw_boomerang(t: Dictionary) -> void:
 	for r: Rect2 in BOOM_ARMS:
 		fx.draw_rect(r.grow(2.5), Color(0, 0, 0, 0.85))
 	for r: Rect2 in BOOM_ARMS:
-		fx.draw_rect(r, Config.color("wood"))
-	fx.draw_rect(Rect2(-8, -8, 22, 3), Config.color("wood").lightened(0.4))
-	fx.draw_rect(Rect2(-8, -8, 3, 22), Config.color("wood").lightened(0.4))
+		fx.draw_rect(r, _col["wood"])
+	fx.draw_rect(Rect2(-8, -8, 22, 3), _col["wood"].lightened(0.4))
+	fx.draw_rect(Rect2(-8, -8, 3, 22), _col["wood"].lightened(0.4))
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -173,11 +173,11 @@ func _draw_bowl(t: Dictionary) -> void:
 	if t["act"] == "rumble":
 		pos.x += 2.5 * sin(float(t["age"]) * 70.0)
 		var k := float(int(float(t["age"]) * 12.0) % 2)
-		fx.draw_rect(Rect2(pos + Vector2(-r - 6.0 - 6.0 * k, r - 8.0), Vector2(8, 8)), Color(Config.color("muted"), 0.6))
+		fx.draw_rect(Rect2(pos + Vector2(-r - 6.0 - 6.0 * k, r - 8.0), Vector2(8, 8)), Color(_col["muted"], 0.6))
 	elif t["act"] == "hop" or t["act"] == "knock":
 		var w := 22.0
 		fx.draw_rect(Rect2(pos.x - w, _ground_y() - 3.0, w * 2.0, 6.0), Color(0, 0, 0, 0.35))  # its shadow
-	_draw_round(pos, r, Config.color("bowl"), Config.color("bowl_edge"), Config.color("bowl").darkened(0.5))
+	_draw_round(pos, r, _col["bowl"], _col["bowl_edge"], _col["bowl"].darkened(0.5))
 	var rot: float = t["rot"]
 	for off: Vector2 in BOWL_HOLES:
 		fx.draw_rect(Rect2(pos + off.rotated(rot) - Vector2(3, 3), Vector2(6, 6)), Color(0, 0, 0, 0.95))
@@ -199,8 +199,8 @@ func _draw_monkey(t: Dictionary) -> void:
 	var drop := 30.0 * sc * (1.0 - rise)
 	fx.draw_set_transform(em + Vector2(0, drop), 0.0, Vector2(face * sc, sc))
 	var dark := Color(0, 0, 0, 0.85)
-	var fur := Config.color("monkey")
-	var face_col := Config.color("cream")
+	var fur := _col["monkey"]
+	var face_col := _col["cream"]
 	var holding := act == "pop" or (act == "throw" and k > 0.15)  # a coconut in its raised paw, ready to throw
 	var arm := Rect2(10, -40, 7, 22) if holding else Rect2(10, -16, 16, 7)
 	for r: Rect2 in MONKEY_FUR:
@@ -214,7 +214,7 @@ func _draw_monkey(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(-8, -28, 16, 16), face_col)  # face...
 	fx.draw_rect(Rect2(-6, -25, 4, 4), dark)  # ...big eyes...
 	fx.draw_rect(Rect2(2, -25, 4, 4), dark)
-	fx.draw_rect(Rect2(-4, -18, 8, 2), Config.color("monkey").darkened(0.4))  # ...a grin
+	fx.draw_rect(Rect2(-4, -18, 8, 2), _col["monkey"].darkened(0.4))  # ...a grin
 	fx.draw_rect(Rect2(-6, -6, 12, 10), face_col)  # tummy
 	if holding:
 		fx.draw_set_transform(em + Vector2(face * 13.0, -46.0) * sc + Vector2(0, drop), 0.0, Vector2.ONE)
@@ -224,15 +224,15 @@ func _draw_monkey(t: Dictionary) -> void:
 	for r: Rect2 in PALM:
 		fx.draw_rect(r.grow(3.0), dark)
 	for r: Rect2 in PALM:
-		fx.draw_rect(r, Config.color("ground_top"))
-	fx.draw_rect(Rect2(-34, 14, 28, 3), Config.color("secondary"))  # vein shading
-	fx.draw_rect(Rect2(6, 14, 28, 3), Config.color("secondary"))
+		fx.draw_rect(r, _col["ground_top"])
+	fx.draw_rect(Rect2(-34, 14, 28, 3), _col["secondary"])  # vein shading
+	fx.draw_rect(Rect2(6, 14, 28, 3), _col["secondary"])
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_coconut(at: Vector2, rot: float) -> void:
 	# A brown coconut with a wood-coloured rim and its three dark "eyes", turning as it flies
-	_draw_round(at, 13.0, Config.color("coconut"), Config.color("wood"), Config.color("coconut").darkened(0.4))
+	_draw_round(at, 13.0, _col["coconut"], _col["wood"], _col["coconut"].darkened(0.4))
 	for off: Vector2 in COCO_EYES:
 		fx.draw_rect(Rect2(at + off.rotated(rot) - Vector2(2, 2), Vector2(4, 4)), Color(0, 0, 0, 0.9))
 
@@ -243,8 +243,8 @@ func _draw_shell(t: Dictionary) -> void:
 	for r: Rect2 in SHELL:
 		fx.draw_rect(r.grow(2.0), Color(0, 0, 0, 0.85))
 	for r: Rect2 in SHELL:
-		fx.draw_rect(r, Config.color("coconut"))
-	fx.draw_rect(Rect2(-8, -2, 16, 3), Config.color("text"))
+		fx.draw_rect(r, _col["coconut"])
+	fx.draw_rect(Rect2(-8, -2, 16, 3), _col["text"])
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -268,10 +268,10 @@ func _draw_bee(t: Dictionary) -> void:
 	fx.draw_rect(Rect2(-5, -12 - flap, 7, 6), Color(1, 1, 1, 0.75))  # wings
 	fx.draw_rect(Rect2(1, -11 + flap * 0.5, 7, 5), Color(1, 1, 1, 0.75))
 	fx.draw_rect(Rect2(-10, -8, 26, 16), dark)
-	fx.draw_rect(Rect2(-8, -6, 16, 12), Config.color("soldier"))  # body
+	fx.draw_rect(Rect2(-8, -6, 16, 12), _col["soldier"])  # body
 	fx.draw_rect(Rect2(-4, -6, 3, 12), dark)  # stripes
 	fx.draw_rect(Rect2(2, -6, 3, 12), dark)
-	fx.draw_rect(Rect2(8, -5, 6, 10), Config.color("soldier"))  # head
+	fx.draw_rect(Rect2(8, -5, 6, 10), _col["soldier"])  # head
 	fx.draw_rect(Rect2(10, -3, 3, 3), dark)  # eye
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -282,27 +282,27 @@ func _draw_cloud(t: Dictionary) -> void:
 	var pos: Vector2 = t["pos"]
 	var act: String = t["act"]
 	var a := 1.0
-	var fill := Config.color("cloud")
+	var fill := _col["cloud"]
 	if act == "bolt":
 		a = 1.0 - clampf((float(t["act_t"]) - T.BOLT_TIME) / T.CLOUD_FADE, 0.0, 1.0)
 	elif act == "tele":
 		var k := float(t["act_t"]) / T.CLOUD_TELEGRAPH
 		var held: bool = t.get("holding", false)  # held for spacing (D-128): no flashing, the preview dimmed
 		if not held and fposmod(float(t["act_t"]) * (3.0 + 9.0 * k), 1.0) < 0.3:
-			fill = Config.color("text")  # the flash
+			fill = _col["text"]  # the flash
 		var zig: PackedVector2Array = t["zig"]
-		var col := Color(Config.color("bolt"), 0.15 if held else 0.3 + 0.4 * k)
+		var col := Color(_col["bolt"], 0.15 if held else 0.3 + 0.4 * k)
 		for i in zig.size() - 1:
 			fx.draw_dashed_line(zig[i], zig[i + 1], col, 3.0, 10.0)
 	for r: Rect2 in CLOUD_SHAPE:
 		fx.draw_rect(Rect2(pos + r.position - Vector2(3, 3), r.size + Vector2(6, 6)), Color(0, 0, 0, 0.85 * a))
 	for r: Rect2 in CLOUD_SHAPE:
 		fx.draw_rect(Rect2(pos + r.position, r.size), Color(fill, a))
-	fx.draw_rect(Rect2(pos + Vector2(-28, -18), Vector2(30, 4)), Color(Config.color("missile"), a))  # lit tops
-	fx.draw_rect(Rect2(pos + Vector2(-2, -26), Vector2(26, 4)), Color(Config.color("missile"), a))
+	fx.draw_rect(Rect2(pos + Vector2(-28, -18), Vector2(30, 4)), Color(_col["missile"], a))  # lit tops
+	fx.draw_rect(Rect2(pos + Vector2(-2, -26), Vector2(26, 4)), Color(_col["missile"], a))
 	if act == "bolt" and float(t["act_t"]) < T.BOLT_TIME:
 		var zig: PackedVector2Array = t["zig"]
-		fx.draw_polyline(zig, Color(Config.color("bolt"), 0.6), 12.0)
+		fx.draw_polyline(zig, Color(_col["bolt"], 0.6), 12.0)
 		fx.draw_polyline(zig, Color.WHITE, 4.0)
 		if t["blocked"]:
 			# Split off the shield: two short forks flying off either side of the reflection
@@ -310,7 +310,7 @@ func _draw_cloud(t: Dictionary) -> void:
 			var out := (hit - _center).normalized()
 			for i in 2:
 				var end := hit + out.rotated(-0.6 if i == 0 else 0.6) * 70.0
-				fx.draw_line(hit, end, Color(Config.color("bolt"), 0.6), 9.0)
+				fx.draw_line(hit, end, Color(_col["bolt"], 0.6), 9.0)
 				fx.draw_line(hit, end, Color.WHITE, 3.0)
 
 
@@ -319,11 +319,11 @@ func _draw_pie(at: Vector2, rot: float) -> void:
 	fx.draw_set_transform(at, rot, Vector2(1.4, 1.4))
 	for r: Rect2 in PIE_SHAPE:
 		fx.draw_rect(r.grow(2.5), Color(0, 0, 0, 0.85))
-	fx.draw_rect(PIE_SHAPE[0], Config.color("missile"))
-	fx.draw_rect(PIE_SHAPE[1], Config.color("fire"))
+	fx.draw_rect(PIE_SHAPE[0], _col["missile"])
+	fx.draw_rect(PIE_SHAPE[1], _col["fire"])
 	for i in range(2, PIE_SHAPE.size()):
-		fx.draw_rect(PIE_SHAPE[i], Config.color("cream"))
-	fx.draw_rect(Rect2(-3, -18, 6, 6), Config.color("bad"))  # the cherry
+		fx.draw_rect(PIE_SHAPE[i], _col["cream"])
+	fx.draw_rect(Rect2(-3, -18, 6, 6), _col["bad"])  # the cherry
 	fx.draw_rect(Rect2(-1, -17, 2, 2), Color.WHITE)
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -335,8 +335,8 @@ func _draw_cream() -> void:
 		var at := _center + Vector2.from_angle(aim + T.SHIELD_HALF_ARC * power.arc() * 0.85 * (i / 2.0 - 1.0)) \
 			* (T.SHIELD_RADIUS + 4.0)
 		var sz := 9.0 + 4.0 * float(i % 2)
-		fx.draw_rect(Rect2(at - Vector2(sz, sz), Vector2(sz, sz) * 2.0), Color(Config.color("cream"), a))
-		fx.draw_rect(Rect2(at + Vector2(-3, sz - 2.0), Vector2(5, 9)), Color(Config.color("cream"), a))  # a drip
+		fx.draw_rect(Rect2(at - Vector2(sz, sz), Vector2(sz, sz) * 2.0), Color(_col["cream"], a))
+		fx.draw_rect(Rect2(at + Vector2(-3, sz - 2.0), Vector2(5, 9)), Color(_col["cream"], a))  # a drip
 
 
 func _draw_shuriken(t: Dictionary) -> void:
@@ -345,8 +345,8 @@ func _draw_shuriken(t: Dictionary) -> void:
 	for r: Rect2 in STAR:
 		fx.draw_rect(r.grow(2.5), Color(0, 0, 0, 0.85))
 	for r: Rect2 in STAR:
-		fx.draw_rect(r, Config.color("missile"))
-	fx.draw_rect(Rect2(-2, -11, 4, 5), Config.color("text"))  # a glint on one arm
+		fx.draw_rect(r, _col["missile"])
+	fx.draw_rect(Rect2(-2, -11, 4, 5), _col["text"])  # a glint on one arm
 	fx.draw_rect(Rect2(-3, -3, 6, 6), Color(0, 0, 0, 0.85))
 	fx.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
@@ -358,7 +358,7 @@ const CROSS_RECTS: Array[Rect2] = [Rect2(-15, -2, 9, 4), Rect2(6, -2, 9, 4), Rec
 
 ## The web crosshair: a small Contra-style cross in the shield's colour with a dark edge, drawn with rects only
 func _draw_crosshair(p: Vector2) -> void:
-	var col: Color = Config.color("shield")
+	var col: Color = _col["shield"]
 	var edge := Color(0, 0, 0, 0.7)
 	for r: Rect2 in CROSS_RECTS:
 		overlay.draw_rect(Rect2(p + r.position - Vector2(2, 2), r.size + Vector2(4, 4)), edge)
@@ -373,7 +373,7 @@ func _draw_overlay() -> void:
 	var top := _safe_top
 	var tint := power.tint()
 	if tint > 0.0:
-		overlay.draw_rect(_rect, Color(Config.color("ice"), tint))  # slow motion: everything a little blue
+		overlay.draw_rect(_rect, Color(_col["ice"], tint))  # slow motion: everything a little blue
 	if splat > 0.0:
 		_draw_splat()  # under the HP pips and timers: the cream blinds the sky, not the HUD
 	for i in T.MAX_HP:
@@ -396,7 +396,7 @@ func _draw_diag(top: float) -> void:
 	var h := 27.0 * (rows.size() + 1) + 12.0
 	overlay.draw_rect(Rect2(at - Vector2(6, 4), Vector2(_rect.size.x - 16.0, h)), Color(0, 0, 0, 0.72))
 	overlay.draw_string(_font, at + Vector2(0, 22), "FPS %d" % Engine.get_frames_per_second(), HORIZONTAL_ALIGNMENT_LEFT,
-		-1, 22, Config.color("good"))
+		-1, 22, _col["good"])
 	for i in rows.size():
 		overlay.draw_string(_font, at + Vector2(0, 49 + 27 * i), rows[i], HORIZONTAL_ALIGNMENT_LEFT,
 			_rect.size.x - 32.0, 20, Color(1, 1, 1, 0.92))
@@ -408,11 +408,11 @@ func _draw_splat() -> void:
 	var a := T.PIE_SPLAT_ALPHA * clampf(splat / 1.2, 0.0, 1.0)  # never fully opaque
 	overlay.draw_set_transform(_splat_at, 0.0, Vector2(3.0, 3.0))
 	for r: Rect2 in SPLAT_SHAPE:
-		overlay.draw_rect(r.grow(1.5), Color(Config.color("fire").darkened(0.2), 0.9 * a))
+		overlay.draw_rect(r.grow(1.5), Color(_col["fire"].darkened(0.2), 0.9 * a))
 	for r: Rect2 in SPLAT_SHAPE:
-		overlay.draw_rect(r, Color(Config.color("cream"), a))
+		overlay.draw_rect(r, Color(_col["cream"], a))
 	overlay.draw_rect(Rect2(-26, -22, 22, 8), Color(1, 1, 1, 0.8 * a))  # shine
-	overlay.draw_rect(Rect2(-4, -8, 8, 8), Color(Config.color("bad"), a))  # the cherry
+	overlay.draw_rect(Rect2(-4, -8, 8, 8), Color(_col["bad"], a))  # the cherry
 	overlay.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -422,9 +422,9 @@ func _draw_pip(i: int, full: bool) -> void:
 	var pip: Array = _pips[i]
 	var a := 1.0 if full else 0.3
 	overlay.draw_colored_polygon(pip[0], Color(0, 0, 0, 0.85 * a))
-	overlay.draw_colored_polygon(pip[1], Color(Config.color("shield") if full else Config.color("muted"), a))
+	overlay.draw_colored_polygon(pip[1], Color(_col["shield"] if full else _col["muted"], a))
 	if full:
-		overlay.draw_colored_polygon(pip[2], Config.color("shield_core"))
+		overlay.draw_colored_polygon(pip[2], _col["shield_core"])
 
 
 ## The HP pips' polygons in overlay coordinates: [outline, face, core] for each, top left under the notch. Called by
@@ -453,7 +453,7 @@ func _draw_hint() -> void:
 	# Teach by showing (D-131): a ghost finger slides left and right in the grass just under his feet, along a dotted
 	# double arrow as wide as the whole control (AIM_REACH each side, about 1 cm on a phone). It teaches the small
 	# movement, keeps the real finger off him, his shield and the sky, and works the same for a hovering mouse.
-	var col := Color(Config.color("muted"), 0.75 * hint_alpha)
+	var col := Color(_col["muted"], 0.75 * hint_alpha)
 	var dark := Color(0, 0, 0, 0.6 * hint_alpha)  # a dark edge so the dots read on the grass
 	var y := _center.y + T.SHIELD_CENTER_UP + T.HINT_BELOW_FEET
 	var half: float = T.AIM_REACH
@@ -473,13 +473,13 @@ func _draw_hint() -> void:
 	var sc := 1.0 + 0.15 * (0.5 + 0.5 * sin(TAU * 1.5 * _hint_t))
 	overlay.draw_set_transform(tip, 0.0, Vector2(sc, sc))
 	# A blocky pointing hand: fingertip at (0, 0), finger up, fist below
-	var hand := Color(Config.color("text"), 0.75 * hint_alpha)
+	var hand := Color(_col["text"], 0.75 * hint_alpha)
 	var rects := [Rect2(-4, 0, 10, 26), Rect2(-12, 22, 32, 26), Rect2(-20, 28, 10, 14), Rect2(-8, 48, 24, 10)]
 	for r: Rect2 in rects:
 		overlay.draw_rect(r.grow(3), Color(0, 0, 0, 0.6 * hint_alpha))
 	for r: Rect2 in rects:
 		overlay.draw_rect(r, hand)
-	overlay.draw_circle(Vector2(1, 0), 14.0 * sc, Color(Config.color("shield"), 0.35 * hint_alpha))
+	overlay.draw_circle(Vector2(1, 0), 14.0 * sc, Color(_col["shield"], 0.35 * hint_alpha))
 	overlay.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
@@ -493,9 +493,9 @@ func _draw_banner() -> void:
 	overlay.draw_set_transform(at, 0.0, Vector2(pop, pop))  # (higher while a UFO hovers, so it doesn't cover it)
 	var w := 700.0
 	overlay.draw_string(font, Vector2(-w / 2.0 + 4, 4), _banner["text"], HORIZONTAL_ALIGNMENT_CENTER, w, 72,
-		Color(Config.color("bandana"), alpha))
+		Color(_col["bandana"], alpha))
 	overlay.draw_string(font, Vector2(-w / 2.0, 0), _banner["text"], HORIZONTAL_ALIGNMENT_CENTER, w, 72,
-		Color(Config.color("panel_edge"), alpha))
+		Color(_col["panel_edge"], alpha))
 	if _banner["sub"] != "":
 		overlay.draw_string(font, Vector2(-w / 2.0 + 3, 63), _banner["sub"], HORIZONTAL_ALIGNMENT_CENTER, w, 40,
 			Color(0, 0, 0, 0.8 * alpha))

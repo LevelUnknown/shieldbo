@@ -5,6 +5,8 @@ extends Node
 ## Run fast and headless with fixed steps (game time, not wall time):
 ##   godot --headless --fixed-fps 60 --path . res://game/tests/bot_test.tscn ++ --skill=average --runs=5 --seed=1
 ## Skills: kid, average, good. Prints one line per run and a summary.
+## --checksum: also prints "CHK run N <hex>" every 60 frames (a hash of frame, score, HP, wave, blocks, threats in the
+## air and the random stream's state), so a refactor that must not change behaviour can be diffed run for run (D-140).
 
 const SKILLS := {
 	# react: seconds before a new threat is noticed; speed: finger turn speed (rad/s);
@@ -34,6 +36,7 @@ var _snap := []  # text of every incoming threat last frame
 var _snapv := []  # [kind, angle, dist] of every incoming threat last frame
 var unfair := {"two at once": 0, "out of reach": 0, "fair": 0}
 var why := false
+var checksum := false
 var _trace := []  # last frames: "aim / nearest threats"
 
 
@@ -46,6 +49,8 @@ func _ready() -> void:
 			runs = int(a.trim_prefix("--runs="))
 		elif a == "--why":
 			why = true
+		elif a == "--checksum":
+			checksum = true
 		elif a.begins_with("--seed="):
 			seed_val = int(a.trim_prefix("--seed="))
 	rng.seed = seed_val
@@ -64,6 +69,7 @@ func play_one(n: int) -> Dictionary:
 	await get_tree().process_frame
 	g = main.gameplay
 	g.rng.seed = rng.randi()  # a different game each run, reproducible from --seed
+	g.ufo.rng.seed = g.rng.seed ^ 0x5AFE  # the UFO's own looks stream too (it randomizes itself), so UFO waves replay
 	_prev_dist.clear()
 	_desired = -PI / 2.0
 	var hits := {}
@@ -72,9 +78,14 @@ func play_one(n: int) -> Dictionary:
 	var last_fights := 0
 	var t := 0.0
 	var max_wave := 1
+	var frame := 0
 	while Game.state == Game.State.PLAYING and t < 1800.0:
 		var dt := get_process_delta_time()
 		t += dt
+		frame += 1
+		if checksum and frame % 60 == 0:
+			var h := [frame, g.score, g.hp, g.wave, g.blocked, g.threats.size(), g.rng.state].hash()
+			print("CHK run %d %08x" % [n, h & 0xFFFFFFFF])
 		think(dt)
 		if g.hp < last_hp:
 			var who := "?"

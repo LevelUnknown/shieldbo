@@ -3,8 +3,9 @@ extends "res://game/parts/02_spawn.gd"
 ## Gameplay, part 3 of 9: arrival spacing (D-128). One object with the other parts (D-140, map in game/gameplay.gd).
 ##
 ## Lives here: spawn_spaced() (a new threat placed so it never lands too close in time to another far round the
-## ring), holding emitters until their shots fit (_hold_fire), the clash tests, and predicting when and where
-## every threat lands (_predict and its straight, rocket, ballistic and homing helpers).
+## ring), the boss's check that its planned shots fit (_boss_clear), holding emitters until their shots fit
+## (_hold_fire), the clash tests, and predicting when and where every threat lands (_predict and its straight,
+## rocket, ballistic and homing helpers).
 ## ============================================================================================================
 
 # ---------------------------------------------------------------- arrival spacing (D-128)

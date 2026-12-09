@@ -9,7 +9,7 @@ extends "res://game/parts/03_spacing.gd"
 ## _strike...), the UFO's lift, and the boss music.
 ## ============================================================================================================
 
-# ---------------------------------------------------------------- the loop
+# ---------------------------------------------------------------- boss music and the UFO's lift
 ## Boss fights have their own music (D-138): on when one starts, the game music again when it's won or gets away
 ## (Config.MUSIC_BOSS "" = keep the game music). Audio.music ignores asking for the song already playing.
 func _boss_music(on: bool) -> void:

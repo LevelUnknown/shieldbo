@@ -7,9 +7,10 @@ extends Node2D
 ## a cartoon explosion of bolts and smoke (never fire on the soldier) and pays BOSS_BONUS x the fight number; not
 ## beaten in BOSS_TIME, it flies (or scuttles) away.
 ##
-## Owned by gameplay.gd, a child of its world node just under the threats. Gameplay calls update() every frame
-## (slowed by slow motion, like every threat), ends the fight when act becomes "done", and draws the HP bar on its
-## overlay (draw_bar). It draws itself with rects only, in local coordinates, and moves by `position`.
+## Owned by gameplay (game/gameplay.gd over game/parts/, D-140), a child of its world node just under the threats.
+## Gameplay's _process calls update() every frame (slowed by slow motion, like every threat); parts/06_waves.gd
+## starts and ends the fight (when act becomes "done"), parts/04_combat.gd steers deflects home to it
+## (_home_to_boss), and parts/08_draw_fx.gd draws the HP bar on its overlay (draw_bar). It draws itself with rects only, in local coordinates, and moves by `position`.
 
 signal defeated(bonus: int)
 signal escaped  # time ran out: it's leaving

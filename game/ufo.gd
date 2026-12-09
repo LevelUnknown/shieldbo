@@ -1,11 +1,12 @@
 extends Node2D
 ## The UFO event (D-136). Mid-wave on waves UFO_FIRST, +UFO_EVERY... a flying saucer drifts in over the soldier and
 ## lifts him UFO_LIFT px in a tractor beam. Shots keep coming at him up there; what he deflects homes in on the
-## saucer (gameplay steers them: _home_to) and UFO_HP hits bring it down in smoke and flames (UFO_BONUS). Not beaten
+## saucer (gameplay steers them: _home_to in game/parts/04_combat.gd) and UFO_HP hits bring it down in smoke and flames (UFO_BONUS). Not beaten
 ## in UFO_TIME it gets bored and flies off: no penalty. Either way he drops back to the ground.
 ##
-## Owned by gameplay.gd, a child of its world node under the threats, like the boss. Gameplay calls update() every
-## frame and reads holding() and beam_t to lift him. Drawn once: the hull and dome are this node's own drawing; the
+## Owned by gameplay (game/gameplay.gd over game/parts/, D-140), a child of its world node under the threats, like
+## the boss. Gameplay's _process calls update() every frame; the UFO event's start and end are in parts/06_waves.gd,
+## and parts/04_combat.gd reads holding() and beam_t to lift him (_update_lift). Drawn once: the hull and dome are this node's own drawing; the
 ## alien (bobbing), the rim lights (redrawn at 8 Hz), the beam (a cone, faded in by modulate) with its rising bands
 ## and bits of grass and dirt, and the crash flames are child nodes that are only moved, or redrawn now and then.
 

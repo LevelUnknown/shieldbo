@@ -1,5 +1,6 @@
 extends RefCounted
-## Power-ups (D-126). They fall in the supply crate's slot as parachute drops: gameplay.gd spawns, moves and collides
+## Power-ups (D-126). They fall in the supply crate's slot as parachute drops: gameplay (game/parts/, D-140: the
+## drop slot in 06_waves.gd, collecting in 04_combat.gd, the box drawn by 07_draw_threats.gd) spawns, moves and collides
 ## them as crates carrying a `power` (a crate while he's hurt, otherwise a power-up, never two drops at once). Let one
 ## through to collect it; block it and it bursts like a crate. The first of each kind on a device passes through the
 ## shield to teach it, like the first crate.

@@ -4,6 +4,8 @@ extends "res://game/parts/06_waves.gd"
 ##
 ## Lives here: the threats' shapes (built once, as consts), the laser turret's size, and the draw of each kind
 ## from the missile to the animals and the heavy wave (with the flicker, heading and hash helpers they share).
+## Round A's kinds (D-124: plane, boomerang, bowling ball, monkey, coconut, balloon, bee, cloud, pie) are drawn in
+## 08_draw_fx.gd, next to _draw_fx.
 ## ============================================================================================================
 
 # Shapes for the new threats, built once here instead of as fresh arrays every frame

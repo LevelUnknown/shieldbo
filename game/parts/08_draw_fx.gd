@@ -119,9 +119,7 @@ func _draw_fx() -> void:
 		var c := _center + Vector2(0, 14)
 		fx.draw_arc(c, 40.0 + 60.0 * k, 0, TAU, 40, Color(Config.color("bad"), 1.0 - k), 10.0 * (1.0 - k) + 2.0)
 	if not _pops.is_empty():
-		var font := UI.font(true)
-		if font == null:
-			font = ThemeDB.fallback_font
+		var font := _font  # (UI.font(true), or the fallback: looked up once in _ready)
 		for p in _pops:
 			# Rises and fades: "+1" over his head when a crate heals him
 			var k: float = p["age"] / 0.8
@@ -354,6 +352,7 @@ func _draw_shuriken(t: Dictionary) -> void:
 
 
 # ---------------------------------------------------------------- drawing: HP, onboarding hand, wave banner
+var _pips: Array = []  # the HP pips' polygons, built once per layout (_build_pips, D-141)
 const CROSS_RECTS: Array[Rect2] = [Rect2(-15, -2, 9, 4), Rect2(6, -2, 9, 4), Rect2(-2, -15, 4, 9), Rect2(-2, 6, 4, 9)]
 
 
@@ -378,7 +377,7 @@ func _draw_overlay() -> void:
 	if splat > 0.0:
 		_draw_splat()  # under the HP pips and timers: the cream blinds the sky, not the HUD
 	for i in T.MAX_HP:
-		_draw_pip(Vector2(_rect.position.x + 50 + i * 48, top + 66), i < hp)
+		_draw_pip(i, i < hp)
 	power.draw_hud(overlay, Vector2(_rect.position.x + 50, top + 106))  # under the HP pips, inside the HUD band
 	boss.draw_bar(overlay, top, _font)
 	if hint_alpha > 0.0:
@@ -417,19 +416,30 @@ func _draw_splat() -> void:
 	overlay.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
-func _draw_pip(c: Vector2, full: bool) -> void:
-	# A tiny heater shield per hit point, top left (the HUD owns top centre and top right)
-	var shape := PackedVector2Array([Vector2(-13, -15), Vector2(13, -15), Vector2(13, 3), Vector2(0, 17), Vector2(-13, 3)])
-	var outer := PackedVector2Array()
-	var inner := PackedVector2Array()
-	for p in shape:
-		outer.append(c + p * 1.25)
-		inner.append(c + p * 0.55 + Vector2(0, -1))
+func _draw_pip(i: int, full: bool) -> void:
+	# A tiny heater shield per hit point, top left (the HUD owns top centre and top right). Its outline, face and core
+	# are built once per layout (_build_pips), not every frame (D-141).
+	var pip: Array = _pips[i]
 	var a := 1.0 if full else 0.3
-	overlay.draw_colored_polygon(outer, Color(0, 0, 0, 0.85 * a))
-	overlay.draw_colored_polygon(_offset(shape, c), Color(Config.color("shield") if full else Config.color("muted"), a))
+	overlay.draw_colored_polygon(pip[0], Color(0, 0, 0, 0.85 * a))
+	overlay.draw_colored_polygon(pip[1], Color(Config.color("shield") if full else Config.color("muted"), a))
 	if full:
-		overlay.draw_colored_polygon(inner, Config.color("shield_core"))
+		overlay.draw_colored_polygon(pip[2], Config.color("shield_core"))
+
+
+## The HP pips' polygons in overlay coordinates: [outline, face, core] for each, top left under the notch. Called by
+## _layout (the screen size or the notch changed).
+func _build_pips() -> void:
+	_pips.clear()
+	var shape := PackedVector2Array([Vector2(-13, -15), Vector2(13, -15), Vector2(13, 3), Vector2(0, 17), Vector2(-13, 3)])
+	for i in T.MAX_HP:
+		var c := Vector2(_rect.position.x + 50 + i * 48, _safe_top + 66)
+		var outer := PackedVector2Array()
+		var inner := PackedVector2Array()
+		for p in shape:
+			outer.append(c + p * 1.25)
+			inner.append(c + p * 0.55 + Vector2(0, -1))
+		_pips.append([outer, _offset(shape, c), inner])
 
 
 func _offset(pts: PackedVector2Array, by: Vector2) -> PackedVector2Array:
@@ -478,9 +488,7 @@ func _draw_banner() -> void:
 	var k := age / T.WAVE_BREAK
 	var pop := 1.2 - 0.2 * minf(1.0, age / 0.2)  # pops in big, settles in 0.2 s
 	var alpha := 1.0 if k < 0.6 else 1.0 - (k - 0.6) / 0.4
-	var font := UI.font(true)
-	if font == null:
-		font = ThemeDB.fallback_font
+	var font := _font  # (UI.font(true), or the fallback: looked up once in _ready)
 	var at := Vector2(_rect.get_center().x, _rect.position.y + _rect.size.y * (0.42 if not ufo.active else 0.24))
 	overlay.draw_set_transform(at, 0.0, Vector2(pop, pop))  # (higher while a UFO hovers, so it doesn't cover it)
 	var w := 700.0

@@ -115,6 +115,7 @@ var show_fps := false  # F3 or ?fps on the web: the frame rate and the freeze re
 var freeze: Freeze = Freeze.new()  # the freeze recorder (D-139): watches the mouse, never changes aiming
 # Web: the browser shows the system cursor a frame or two ahead of the game's own drawing, so the shield seems to
 # drag behind it. While playing with a mouse we hide it and draw our own crosshair in the same frame as the shield.
+var _mobile := OS.has_feature("mobile")  # (asked once, not every frame: D-141)
 var _reticle_on := OS.has_feature("web")
 var _mouse_seen := false  # the last pointer was a real mouse (not a finger)
 var _mouse_at := Vector2.ZERO
@@ -152,19 +153,29 @@ func _clamp_aim(a: float) -> float:
 
 func _age_effects(dt: float) -> void:
 	# Effects keep going after the soldier falls, so the last moment plays out under the game over card
-	for s in _sparks:
-		s["age"] += dt
-	_sparks = _sparks.filter(func(s: Dictionary) -> bool: return s["age"] < 0.3)
-	if _sparks.size() > T.SPARKS_MAX:
-		_sparks = _sparks.slice(_sparks.size() - T.SPARKS_MAX)  # (chain reactions can make a lot: the oldest go)
-	for r in _rings:
-		r["age"] += dt
-	_rings = _rings.filter(func(r: Dictionary) -> bool: return r["age"] < 0.4)
-	if not _pops.is_empty():
-		for p in _pops:
-			p["age"] += dt
-		_pops = _pops.filter(func(p: Dictionary) -> bool: return p["age"] < 0.8)
-	var i := _puffs.size() - 1
+	# All aged in place, newest last: no new arrays every frame (D-141)
+	var i := _sparks.size() - 1
+	while i >= 0:
+		_sparks[i]["age"] += dt
+		if _sparks[i]["age"] >= 0.3:
+			_sparks.remove_at(i)
+		i -= 1
+	if _sparks.size() > T.SPARKS_MAX:  # (chain reactions can make a lot: the oldest go)
+		for n in _sparks.size() - T.SPARKS_MAX:
+			_sparks.pop_front()
+	i = _rings.size() - 1
+	while i >= 0:
+		_rings[i]["age"] += dt
+		if _rings[i]["age"] >= 0.4:
+			_rings.remove_at(i)
+		i -= 1
+	i = _pops.size() - 1
+	while i >= 0:
+		_pops[i]["age"] += dt
+		if _pops[i]["age"] >= 0.8:
+			_pops.remove_at(i)
+		i -= 1
+	i = _puffs.size() - 1
 	while i >= 0:  # aged in place, newest last: no new array every frame
 		_puffs[i]["age"] += dt
 		if _puffs[i]["age"] >= T.PUFF_TIME:

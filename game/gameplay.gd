@@ -84,6 +84,7 @@ func _layout() -> void:
 	shield.position = _center
 	boss.layout(_rect, _base_center, _rect.position.y + _safe_top + T.EMITTER_TOP_CLEAR)
 	ufo.layout(_rect, _base_center, ground_y)
+	_build_pips()
 
 
 # ---------------------------------------------------------------- the contract
@@ -264,7 +265,7 @@ func _process(delta: float) -> void:
 		if not running or get_viewport().gui_get_hovered_control() != null:
 			_mouse_seen = false
 		_show_crosshair(running and _mouse_seen)
-	if running and not OS.has_feature("mobile"):
+	if running and not _mobile:
 		freeze.tick(delta, wave, _clock, get_viewport().gui_get_hovered_control())
 	if show_fps:
 		_fps_log_t += delta
